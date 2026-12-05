@@ -610,8 +610,8 @@ class _RouterDashboardSettingsScreenState
                 },
               ),
               _buildCardVisibilitySwitch(
-                title: 'Wi-Fi in Network Panel',
-                subtitle: 'Show Wi-Fi in the dashboard Network panel',
+                title: 'Wi-Fi',
+                subtitle: 'Show the shortcut and Wi-Fi in the Network panel',
                 icon: Icons.wifi_rounded,
                 value: _preferences.showWifiShortcut,
                 onChanged: (value) {

@@ -3,20 +3,46 @@ import 'package:openwalla/models/dashboard_preferences.dart';
 
 void main() {
   test(
-    'Network and Wi-Fi are removed from default and saved shortcut orders',
+    'Network and Wi-Fi are restored in default and saved shortcut orders',
     () {
-      expect(
-        DashboardPreferences.defaultShortcutOrder,
-        isNot(contains('network')),
-      );
+      expect(DashboardPreferences.defaultShortcutOrder, contains('network'));
       final restored = DashboardPreferences.fromJson({
         'shortcutOrder': ['network', 'wifi', 'routes', 'dns'],
       });
-      expect(restored.shortcutOrder, isNot(contains('network')));
-      expect(restored.shortcutOrder, isNot(contains('wifi')));
-      expect(restored.shortcutOrder.take(2), ['routes', 'dns']);
+      expect(DashboardPreferences.defaultShortcutOrder.take(3), [
+        'network',
+        'dns',
+        'wifi',
+      ]);
+      expect(restored.shortcutOrder.take(4), [
+        'network',
+        'wifi',
+        'routes',
+        'dns',
+      ]);
     },
   );
+  test(
+    'saved previous default regains original Network and Wi-Fi positions',
+    () {
+      final oldDefault = DashboardPreferences.defaultShortcutOrder
+          .where((id) => id != 'network' && id != 'wifi')
+          .toList();
+      final restored = DashboardPreferences.fromJson({
+        'shortcutOrder': oldDefault,
+      });
+      expect(restored.shortcutOrder, DashboardPreferences.defaultShortcutOrder);
+    },
+  );
+  test('custom ordering is preserved and missing shortcuts are added once', () {
+    final restored = DashboardPreferences.fromJson({
+      'shortcutOrder': ['vpn', 'dns', 'vpn', 'unknown'],
+    });
+    expect(restored.shortcutOrder.take(2), ['vpn', 'dns']);
+    expect(restored.shortcutOrder.where((id) => id == 'network').length, 1);
+    expect(restored.shortcutOrder.where((id) => id == 'wifi').length, 1);
+    expect(restored.shortcutOrder, isNot(contains('unknown')));
+  });
   test('Network panel visibility persists independently of Wi-Fi', () {
     expect(DashboardPreferences.fromJson({}).showNetworkPanel, isTrue);
     final hidden = DashboardPreferences().copyWith(

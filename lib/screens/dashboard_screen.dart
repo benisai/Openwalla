@@ -1197,6 +1197,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     final shortcuts =
         [
           _DashboardShortcutData(
+            id: 'network',
+            label: 'Network',
+            icon: Icons.public_rounded,
+            color: _openwallaCyan,
+            onTap: () => _openNetworkPage(wirelessOnly: false),
+          ),
+          _DashboardShortcutData(
             id: 'dns',
             label: 'DNS',
             icon: Icons.dns_rounded,
@@ -1207,6 +1214,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
               );
             },
           ),
+          if (preferences.showWifiShortcut)
+            _DashboardShortcutData(
+              id: 'wifi',
+              label: 'Wi-Fi',
+              icon: Icons.wifi_rounded,
+              color: _shortcutDarkBlue,
+              onTap: () => _openNetworkPage(wirelessOnly: true),
+            ),
           _DashboardShortcutData(
             id: 'routes',
             label: 'Routing',

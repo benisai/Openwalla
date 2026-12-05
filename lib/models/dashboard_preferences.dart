@@ -12,7 +12,7 @@ class DashboardPreferences {
   final bool showFlowsCard;
   final bool showTunnelPage;
   final bool showStatisticsTab;
-  // Keep the saved key compatible; this now controls Wi-Fi in the Network panel.
+  // Shared visibility for the Wi-Fi shortcut and Wi-Fi in the Network panel.
   final bool showWifiShortcut;
   final bool showSmartQueueShortcut;
   final bool showAdblockShortcut;
@@ -71,7 +71,9 @@ class DashboardPreferences {
        shortcutOrder = shortcutOrder ?? defaultShortcutOrder;
 
   static const defaultShortcutOrder = [
+    'network',
     'dns',
+    'wifi',
     'routes',
     'smart_queue',
     'adblock',
@@ -314,6 +316,13 @@ class DashboardPreferences {
         .where((item) => defaultShortcutOrder.contains(item))
         .toSet()
         .toList();
+    final previousDefault = defaultShortcutOrder
+        .where((id) => id != 'network' && id != 'wifi')
+        .toList();
+    if (clean.length == previousDefault.length &&
+        clean.indexed.every((entry) => entry.$2 == previousDefault[entry.$1])) {
+      return [...defaultShortcutOrder];
+    }
     return [
       ...clean,
       ...defaultShortcutOrder.where((item) => !clean.contains(item)),
