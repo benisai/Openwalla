@@ -7,6 +7,7 @@ import 'package:openwalla/main.dart';
 import 'package:openwalla/models/adblock_report.dart';
 import 'package:openwalla/screens/adblock_reports_screen.dart';
 import 'package:openwalla/screens/adblock_screen.dart';
+import 'package:openwalla/screens/adblock_exclusions_screen.dart';
 import 'package:openwalla/state/app_state.dart';
 
 class _AdblockState extends ChangeNotifier implements AppState {
@@ -27,6 +28,8 @@ class _AdblockState extends ChangeNotifier implements AppState {
   bool failLoad = false;
   bool installed = true;
   int loads = 0;
+  AdblockReport? activity;
+  bool failActivity = false;
 
   @override
   Future<void> setAdblockReportsEnabled(OpenwrtAdblockSettings next) =>
@@ -37,7 +40,10 @@ class _AdblockState extends ChangeNotifier implements AppState {
     String search = '',
     int? beforeId,
     int limit = 200,
-  }) async => null;
+  }) async {
+    if (failActivity) throw StateError('Statistics unavailable');
+    return activity;
+  }
 
   @override
   Future<OpenwrtFeatureStatus> getOpenwrtFeatureStatus(
@@ -105,7 +111,7 @@ void main() {
       Icons.shield_outlined,
       Icons.playlist_add_check_rounded,
       Icons.search_rounded,
-      Icons.analytics_outlined,
+      Icons.devices_outlined,
     ]) {
       final icon = tester.widget<Icon>(find.byIcon(iconData));
       expect(icon.color, colors.primary);
@@ -128,27 +134,31 @@ void main() {
     );
   });
 
-  testWidgets('Reports toggle saves and enables navigation only when on', (
-    tester,
-  ) async {
-    final state = _AdblockState();
-    state.settings = state.settings.copyWith(reportEnabled: false);
-    await mount(tester, state);
-    expect(tester.widget<ListTile>(toggle('adblock-reports')).onTap, isNull);
-    await tester.tap(toggle('adblock-reports-enabled'));
-    await tester.pumpAndSettle();
-    expect(state.saves.single.reportEnabled, isTrue);
-    await tester.tap(find.text('Reports'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AdblockReportsScreen), findsOneWidget);
-    expect(find.text('No blocked DNS queries recorded yet.'), findsOneWidget);
-  });
+  testWidgets(
+    'reports section is removed and disabled statistics can be enabled',
+    (tester) async {
+      final state = _AdblockState();
+      state.settings = state.settings.copyWith(reportEnabled: false);
+      await mount(tester, state);
+      expect(find.text('Reports'), findsNothing);
+      await tester.tap(find.byTooltip('Enable statistics'));
+      await tester.pumpAndSettle();
+      expect(state.saves.single.reportEnabled, isTrue);
+      state.activity = AdblockReport.parse('S|0|0|0|0|0');
+      await tester.tap(find.byTooltip('Retry statistics'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('View reports'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdblockReportsScreen), findsOneWidget);
+      expect(find.text('No DNS queries recorded yet.'), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'controls stay ordered with collapsed feeds, status labels and no service panel',
     (tester) async {
       await mount(tester, _AdblockState());
-      expect(find.text('Enabled'), findsNWidgets(2));
+      expect(find.text('Enabled'), findsOneWidget);
       expect(find.text('Disabled'), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('Block Ads')).dy,
@@ -178,16 +188,49 @@ void main() {
     },
   );
 
-  testWidgets('Reports retains its dimensions when enabled or disabled', (
+  testWidgets('exclusions has its own page without a reports switch', (
     tester,
   ) async {
     final state = _AdblockState();
     await mount(tester, state);
-    final before = tester.getSize(toggle('adblock-reports'));
-    await tester.tap(toggle('adblock-reports-enabled'));
+    expect(find.byKey(const ValueKey('adblock-reports-enabled')), findsNothing);
+    await tester.ensureVisible(find.text('Exclude Devices'));
     await tester.pumpAndSettle();
-    expect(tester.getSize(toggle('adblock-reports')), before);
-    expect(tester.widget<ListTile>(toggle('adblock-reports')).onTap, isNull);
+    await tester.tap(find.text('Exclude Devices'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AdblockExclusionsScreen), findsOneWidget);
+  });
+
+  testWidgets(
+    'activity shows retained totals and navigates to detailed reports',
+    (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final state = _AdblockState()
+        ..activity = AdblockReport.parse(
+          'S|100|100|$now|$now|$now|75|25\nH|${now ~/ 3600 * 3600}|75|25',
+        );
+      await mount(tester, state);
+      expect(find.text('DNS Activity'), findsOneWidget);
+      expect(find.textContaining('75 allowed'), findsOneWidget);
+      expect(find.textContaining('25 blocked'), findsOneWidget);
+      expect(find.text('25.0% blocked'), findsOneWidget);
+      expect(find.text('Last 24 hours'), findsOneWidget);
+      await tester.ensureVisible(find.text('View reports'));
+      await tester.tap(find.text('View reports'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdblockReportsScreen), findsOneWidget);
+    },
+  );
+
+  testWidgets('statistics failure does not prevent managing AdBlock', (
+    tester,
+  ) async {
+    await mount(tester, _AdblockState()..failActivity = true);
+    expect(find.text('DNS statistics unavailable'), findsOneWidget);
+    expect(find.text('Unable to load AdBlock settings.'), findsNothing);
+    await tester.tap(toggle('adblock-enabled'));
+    await tester.pumpAndSettle();
+    expect(find.text('DNS statistics unavailable'), findsNothing);
   });
 
   testWidgets(
@@ -206,13 +249,13 @@ void main() {
       expect(state.loads, 1);
       expect(find.text('Feeds'), findsNothing);
       expect(find.text('Safe Search'), findsNothing);
-      expect(find.text('Reports'), findsNothing);
+      expect(find.text('Exclude Devices'), findsNothing);
       await tester.tap(toggle('adblock-enabled'));
       await tester.pumpAndSettle();
       expect(state.saves.last.enabled, isTrue);
       expect(find.text('Feeds'), findsOneWidget);
       expect(find.text('Safe Search'), findsOneWidget);
-      expect(find.text('Reports'), findsOneWidget);
+      expect(find.text('Exclude Devices'), findsOneWidget);
       expect(state.saves.last.selectedFeeds, ['adguard', 'custom_feed']);
       expect(state.saves.last.reportEnabled, isTrue);
     },
@@ -230,7 +273,7 @@ void main() {
       expect(find.text('Block Ads'), findsOneWidget);
       expect(find.text('Feeds'), findsNothing);
       expect(find.text('Safe Search'), findsNothing);
-      expect(find.text('Reports'), findsNothing);
+      expect(find.text('Exclude Devices'), findsNothing);
       expect(state.saves, isEmpty);
       await tester.tap(toggle('adblock-enabled'));
       await tester.pumpAndSettle();
@@ -240,10 +283,7 @@ void main() {
         tester.widget<SwitchListTile>(toggle('adblock-safesearch')).value,
         isTrue,
       );
-      expect(
-        tester.widget<Switch>(toggle('adblock-reports-enabled')).value,
-        isTrue,
-      );
+      expect(find.text('Exclude Devices'), findsOneWidget);
     },
   );
 
@@ -294,7 +334,7 @@ void main() {
     );
     expect(find.text('Feeds'), findsOneWidget);
     expect(find.text('Safe Search'), findsOneWidget);
-    expect(find.text('Reports'), findsOneWidget);
+    expect(find.text('Exclude Devices'), findsOneWidget);
   });
 
   testWidgets('feed changes debounce and keep expansion open after saving', (
@@ -375,10 +415,18 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       tester.platformDispatcher.textScaleFactorTestValue = 1.5;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      await mount(tester, _AdblockState(), mode: mode);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final state = _AdblockState()
+        ..activity = AdblockReport.parse(
+          'S|100|100|$now|$now|$now|75|25\nH|${now ~/ 3600 * 3600}|75|25',
+        );
+      await mount(tester, state, mode: mode);
       expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('Feeds'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Feeds'));
       await tester.pumpAndSettle();
+      expect(find.text('AdGuard'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

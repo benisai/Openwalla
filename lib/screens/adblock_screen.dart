@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:openwalla/main.dart';
+import 'package:openwalla/models/adblock_report.dart';
+import 'package:openwalla/widgets/adblock_activity.dart';
 import 'package:openwalla/screens/adblock_reports_screen.dart';
+import 'package:openwalla/screens/adblock_exclusions_screen.dart';
 import 'package:openwalla/state/app_state.dart';
 import 'package:openwalla/widgets/luci_app_bar.dart';
 import 'package:openwalla/widgets/luci_toast.dart';
@@ -58,6 +61,44 @@ class _AdblockScreenState extends ConsumerState<AdblockScreen> {
   String? _error;
   String? _feedSaveStatus;
   Timer? _feedSaveTimer;
+  AdblockReport? _activity;
+  bool _activityLoading = false;
+  bool _activityError = false;
+  int _activityGeneration = 0;
+
+  Future<void> _viewReports() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const AdblockReportsScreen()),
+    );
+    if (mounted) unawaited(_loadActivity());
+  }
+
+  Future<void> _loadActivity() async {
+    final generation = ++_activityGeneration;
+    if (_settings?.enabled != true || _settings?.reportEnabled != true) return;
+    setState(() {
+      _activityLoading = true;
+      _activityError = false;
+    });
+    try {
+      final report = await ref
+          .read(appStateProvider)
+          .fetchAdblockReport(limit: 1);
+      if (!mounted || generation != _activityGeneration) return;
+      setState(() {
+        _activity = report;
+        _activityError = report == null;
+      });
+    } catch (_) {
+      if (mounted && generation == _activityGeneration) {
+        setState(() => _activityError = true);
+      }
+    } finally {
+      if (mounted && generation == _activityGeneration) {
+        setState(() => _activityLoading = false);
+      }
+    }
+  }
 
   Future<void> _load() async {
     if (_isSaving || _feedSaveTimer?.isActive == true) return;
@@ -76,6 +117,7 @@ class _AdblockScreenState extends ConsumerState<AdblockScreen> {
         _feedSaveStatus = null;
         _isLoading = false;
       });
+      unawaited(_loadActivity());
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -121,6 +163,7 @@ class _AdblockScreenState extends ConsumerState<AdblockScreen> {
         if (savingFeeds) _feedSaveStatus = 'Saved';
       });
       if (!savingFeeds) context.showToastSuccess('AdBlock settings saved');
+      if (!savingFeeds) unawaited(_loadActivity());
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -134,6 +177,7 @@ class _AdblockScreenState extends ConsumerState<AdblockScreen> {
 
   @override
   void dispose() {
+    _activityGeneration++;
     _feedSaveTimer?.cancel();
     super.dispose();
   }
@@ -215,6 +259,60 @@ class _AdblockScreenState extends ConsumerState<AdblockScreen> {
           ),
         ),
         if (settings.enabled) ...[
+          if (settings.reportEnabled) ...[
+            const SizedBox(height: 12),
+            _controlSurface(
+              _activity != null
+                  ? AdblockActivity(
+                      report: _activity!,
+                      onViewReports: _isSaving ? null : _viewReports,
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _activityError
+                                  ? 'DNS statistics unavailable'
+                                  : 'Loading DNS activity...',
+                            ),
+                          ),
+                          if (_activityLoading)
+                            const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          else
+                            IconButton(
+                              tooltip: 'Retry statistics',
+                              onPressed: _loadActivity,
+                              icon: const Icon(Icons.refresh_rounded),
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            _controlSurface(
+              ListTile(
+                title: const Text('DNS Activity'),
+                subtitle: const Text('Collection disabled'),
+                trailing: IconButton(
+                  tooltip: 'Enable statistics',
+                  icon: const Icon(Icons.play_arrow_rounded),
+                  onPressed: _isSaving
+                      ? null
+                      : () => _save(
+                          settings.copyWith(reportEnabled: true),
+                          reports: true,
+                        ),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           _controlSurface(
             ExpansionTile(
@@ -285,44 +383,24 @@ class _AdblockScreenState extends ConsumerState<AdblockScreen> {
           const SizedBox(height: 12),
           _controlSurface(
             ListTile(
-              key: const ValueKey('adblock-reports'),
+              key: const ValueKey('adblock-exclusions'),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 16,
                 vertical: 8,
               ),
-              leading: _statusIcon(Icons.analytics_outlined),
-              title: const Text('Reports'),
-              subtitle: _statusText(settings.reportEnabled),
-              onTap: _isSaving || !settings.reportEnabled
+              leading: _statusIcon(Icons.devices_outlined),
+              title: const Text('Exclude Devices'),
+              subtitle: const Text('Unfiltered DNS'),
+              onTap: _isSaving
                   ? null
                   : () {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => const AdblockReportsScreen(),
+                          builder: (_) => const AdblockExclusionsScreen(),
                         ),
                       );
                     },
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Switch.adaptive(
-                    key: const ValueKey('adblock-reports-enabled'),
-                    value: settings.reportEnabled,
-                    onChanged: _isSaving
-                        ? null
-                        : (value) => _save(
-                            settings.copyWith(reportEnabled: value),
-                            reports: true,
-                          ),
-                  ),
-                  SizedBox(
-                    width: 24,
-                    child: settings.reportEnabled
-                        ? const Icon(Icons.chevron_right_rounded)
-                        : null,
-                  ),
-                ],
-              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
             ),
           ),
         ],

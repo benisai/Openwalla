@@ -197,11 +197,11 @@ void main() {
     expect(api.writes, isEmpty);
   });
   test(
-    'enabling uses collector settings, never tcpdump or report gen',
+    'enabling uses collector settings without disabling native reporting',
     () async {
       await state.setAdblockReportsEnabled(settings);
       expect(api.helperArgs.single, ['check']);
-      expect(api.writes.single['adb_report'], '0');
+      expect(api.writes.single, isNot(contains('adb_report')));
       expect(api.writes.single['adb_enabled'], '1');
       expect(
         api.commands.last,
@@ -219,7 +219,7 @@ void main() {
         settings.copyWith(reportEnabled: false),
       );
       expect(api.helperArgs, isEmpty);
-      expect(api.writes.single['adb_report'], '0');
+      expect(api.writes.single, isNot(contains('adb_report')));
       expect(api.writes.single['adb_enabled'], '1');
       expect(
         api.commands.last,

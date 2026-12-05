@@ -1,20 +1,153 @@
-// Log fixtures are concatenated in arrival order to make interleaving explicit.
-// ignore_for_file: prefer_interpolation_to_compose_strings
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+
+// Real Ethernet/IP/UDP and TCP DNS fixtures are decoded by the system tcpdump.
+List<int> _u16(int value) => [value >> 8 & 255, value & 255];
+List<int> _name(String value) => [
+  for (final label in value.split('.')) ...[label.length, ...label.codeUnits],
+  0,
+];
+List<int> _packet(
+  int id,
+  String domain, {
+  bool reply = false,
+  String outcome = 'allowed',
+  bool ipv6 = false,
+  bool tcp = false,
+  int client = 20,
+}) {
+  final type = ipv6 ? 28 : 1;
+  final dns = [
+    ..._u16(id),
+    ..._u16(
+      reply
+          ? (outcome == 'blocked'
+                ? 0x8183
+                : outcome == 'failed'
+                ? 0x8182
+                : 0x8180)
+          : 0x100,
+    ),
+    0,
+    1,
+    0,
+    reply && outcome == 'allowed' ? 1 : 0,
+    0,
+    0,
+    0,
+    0,
+    ..._name(domain),
+    ..._u16(type),
+    0,
+    1,
+    if (reply && outcome == 'allowed') ...[
+      0xc0,
+      0x0c,
+      ..._u16(type),
+      0,
+      1,
+      0,
+      0,
+      0,
+      60,
+      ..._u16(ipv6 ? 16 : 4),
+      if (ipv6) ...[
+        0x20,
+        1,
+        0x0d,
+        0xb8,
+        ...List.filled(11, 0),
+        2,
+      ] else ...[
+        1,
+        2,
+        3,
+        4,
+      ],
+    ],
+  ];
+  final payload = tcp ? [..._u16(dns.length), ...dns] : dns;
+  final transport = [
+    ..._u16(reply ? 53 : 5000),
+    ..._u16(reply ? 5000 : 53),
+    if (tcp) ...[
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      1,
+      0x50,
+      0x18,
+      0xff,
+      0xff,
+      0,
+      0,
+      0,
+      0,
+    ] else ...[
+      ..._u16(8 + dns.length),
+      0,
+      0,
+    ],
+    ...payload,
+  ];
+  final source = ipv6
+      ? [0x20, 1, 0x0d, 0xb8, ...List.filled(11, 0), reply ? 1 : client]
+      : [192, 168, 1, reply ? 1 : client];
+  final dest = ipv6
+      ? [0x20, 1, 0x0d, 0xb8, ...List.filled(11, 0), reply ? client : 1]
+      : [192, 168, 1, reply ? client : 1];
+  final ip = ipv6
+      ? [
+          0x60,
+          0,
+          0,
+          0,
+          ..._u16(transport.length),
+          tcp ? 6 : 17,
+          64,
+          ...source,
+          ...dest,
+        ]
+      : [
+          0x45,
+          0,
+          ..._u16(20 + transport.length),
+          0,
+          0,
+          0,
+          0,
+          64,
+          tcp ? 6 : 17,
+          0,
+          0,
+          ...source,
+          ...dest,
+        ];
+  return [
+    ...List.filled(12, 0),
+    ..._u16(ipv6 ? 0x86dd : 0x0800),
+    ...ip,
+    ...transport,
+  ];
+}
 
 void main() {
   late Directory root;
   late Map<String, String> env;
+  late String db;
+  late int now;
   final helper = File(
     'openwrt-setup/files/openwalla-adblock-reports.sh',
   ).absolute.path;
   final parser = File(
     'openwrt-setup/files/openwalla-adblock-reports.awk',
   ).absolute.path;
-  late String db;
-
   Future<ProcessResult> run(List<String> args) =>
       Process.run('/bin/sh', [helper, ...args], environment: env);
   Future<String> sql(String query) async {
@@ -28,239 +161,58 @@ void main() {
     return '${result.stdout}'.trim();
   }
 
-  Future<void> collect(
-    String records, {
-    int rows = 10000,
-    int hours = 24,
+  Future<void> config(String key, String value) =>
+      File('${root.path}/config/$key').writeAsString(value);
+  Future<void> pcap(
+    String name,
+    List<(int, List<int>)> records, {
+    bool partial = false,
   }) async {
-    final awk = await Process.start('/usr/bin/awk', [
-      '-v',
-      'retention_rows=$rows',
-      '-v',
-      'retention_hours=$hours',
-      '-f',
-      parser,
-    ]);
-    final output = awk.stdout.transform(const SystemEncoding().decoder).join();
-    final errors = awk.stderr.transform(const SystemEncoding().decoder).join();
-    awk.stdin.write(records);
-    await awk.stdin.close();
-    expect(await awk.exitCode, 0, reason: await errors);
-    final sqlite = await Process.start('/usr/bin/sqlite3', [
-      '-batch',
-      '-bail',
-      db,
-    ]);
-    final result = sqlite.stdout.drain<void>();
-    final sqliteErrors = sqlite.stderr
-        .transform(const SystemEncoding().decoder)
-        .join();
-    sqlite.stdin.write(await output);
-    await sqlite.stdin.close();
-    expect(await sqlite.exitCode, 0, reason: await sqliteErrors);
-    await result;
+    final builder = BytesBuilder();
+    final header = ByteData(24)
+      ..setUint32(0, 0xa1b2c3d4, Endian.little)
+      ..setUint16(4, 2, Endian.little)
+      ..setUint16(6, 4, Endian.little)
+      ..setUint32(16, 262144, Endian.little)
+      ..setUint32(20, 1, Endian.little);
+    builder.add(header.buffer.asUint8List());
+    for (final record in records) {
+      final h = ByteData(16)
+        ..setUint32(0, now, Endian.little)
+        ..setUint32(4, record.$1, Endian.little)
+        ..setUint32(8, record.$2.length, Endian.little)
+        ..setUint32(12, record.$2.length, Endian.little);
+      builder.add(h.buffer.asUint8List());
+      builder.add(record.$2);
+    }
+    if (partial) builder.add([0, 0]);
+    await File('${root.path}/captures/$name').writeAsBytes(builder.takeBytes());
   }
 
-  String query(
-    int serial,
-    String domain, {
-    String client = '192.168.1.20',
-    int time = 1001,
-    int pid = 42,
-    String type = 'A',
-  }) =>
-      'Fri Nov 14 [$time.000] daemon.info dnsmasq[$pid]: $serial $client/5000 query[$type] $domain from $client\n';
-  String response(
-    int serial,
-    String domain, {
-    String client = '192.168.1.20',
-    int time = 1001,
-    int pid = 42,
-    String origin = 'config',
-    String value = 'NXDOMAIN',
-  }) =>
-      'Fri Nov 14 [$time.001] daemon.info dnsmasq[$pid]: $serial $client/5000 $origin $domain is $value\n';
-  String setup() =>
-      '__TICK__ 1000\n__PID__ 42\n__POLICY__ ${root.path}/policy\n__IDENTITIES__ ${root.path}/identities\n';
+  Future<void> collected() async {
+    final result = await run(['collect']);
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  }
 
   setUp(() async {
-    root = await Directory.systemTemp.createTemp('adblock-sqlite-');
-    db = '${root.path}/report.sqlite';
-    await Directory('${root.path}/bin').create();
-    await File('${root.path}/bin/uci').writeAsString('''#!/bin/sh
-case "\$*" in
- *openwalla.adblock_reports.db_path) printf '%s\\n' "\$REPORT_DB";;
- *adblock.global.adb_dns) echo dnsmasq;;
- *"show dhcp.@dnsmasq[0]") echo dhcp.cfg1=dnsmasq;;
- *) exit 1;;
-esac
-''');
-    await Process.run('chmod', ['+x', '${root.path}/bin/uci']);
-    env = {'PATH': '${root.path}/bin:/usr/bin:/bin', 'REPORT_DB': db};
-    await File('${root.path}/policy').writeAsString(
-      'local=/example.com/ads.test/\nlocal=/allowed.example.com/#\n'
-      'address=/safe.example.com/216.239.38.120\nlocal=/safe.example.com/\n',
-    );
-    await File('${root.path}/identities').writeAsString(
-      '192.168.1.20|aa:bb:cc:dd:ee:ff|Pixel\n2001:db8::1|aa:bb:cc:dd:ee:ff|Pixel\n',
-    );
-    final result = await run(['init-db']);
-    expect(result.exitCode, 0, reason: '${result.stderr}');
-  });
-  tearDown(() => root.delete(recursive: true));
-
-  test(
-    'correlates interleaved clients and ignores upstream/cached/non-AdBlock negatives',
-    () async {
-      await collect(
-        setup() +
-            query(1, 'ads.test') +
-            query(2, 'upstream.test') +
-            response(2, 'upstream.test', origin: 'reply') +
-            response(1, 'ads.test') +
-            query(3, 'example.com') +
-            response(3, 'example.com', origin: 'cached') +
-            query(4, 'not-in-list.test') +
-            response(4, 'not-in-list.test') +
-            query(5, 'ads.test', pid: 99) +
-            response(5, 'ads.test', pid: 99) +
-            query(6, 'sub.example.com', client: '2001:db8::1', type: 'AAAA') +
-            response(6, 'sub.example.com', client: '2001:db8::1') +
-            response(6, 'sub.example.com', client: '2001:db8::1') +
-            '__TICK__ 1005\n',
-      );
-      expect(await sql('SELECT count(*) FROM events;'), '2');
-      expect(
-        await sql(
-          'SELECT domain,device_name,client_mac,matched_rule FROM events ORDER BY id;',
-        ),
-        'ads.test|Pixel|aa:bb:cc:dd:ee:ff|ads.test\nsub.example.com|Pixel|aa:bb:cc:dd:ee:ff|example.com',
-      );
-    },
-  );
-
-  test(
-    'most specific allowlist and Safe Search rules prevent false blocks',
-    () async {
-      await collect(
-        setup() +
-            query(1, 'allowed.example.com') +
-            response(1, 'allowed.example.com') +
-            query(2, 'safe.example.com') +
-            response(2, 'safe.example.com') +
-            query(3, 'example.com') +
-            response(3, 'example.com', value: '0.0.0.0') +
-            '__TICK__ 1005\n',
-      );
-      expect(await sql('SELECT domain FROM events;'), 'example.com');
-    },
-  );
-
-  test('identity remains tied to event, not subsequently reused IP', () async {
-    await collect(
-      setup() +
-          query(1, 'ads.test') +
-          response(1, 'ads.test') +
-          '__TICK__ 1005\n',
-    );
-    await File(
-      '${root.path}/identities',
-    ).writeAsString("192.168.1.20|11:22:33:44:55:66|Sam's phone\n");
-    await collect(
-      '__TICK__ 1010\n__PID__ 42\n__IDENTITIES__ ${root.path}/identities\n' +
-          query(2, 'ads.test', time: 1011) +
-          response(2, 'ads.test', time: 1011),
-    );
-    expect(
-      await sql('SELECT device_name FROM events ORDER BY id;'),
-      "Pixel\nSam's phone",
-    );
-  });
-
-  test(
-    'expiration, missing rules and query IDs without query are fail closed',
-    () async {
-      await collect(
-        setup() +
-            query(1, 'ads.test') +
-            '__TICK__ 1040\n' +
-            response(1, 'ads.test', time: 1040) +
-            '__POLICY__ ${root.path}/missing\n' +
-            query(2, 'ads.test', time: 1041) +
-            response(2, 'ads.test', time: 1041) +
-            response(99, 'ads.test'),
-      );
-      expect(await sql('SELECT count(*) FROM events;'), '0');
-    },
-  );
-
-  test('retention bounds rows and time; IDs do not reset', () async {
-    var records = setup();
-    for (var i = 1; i <= 5; i++) {
-      records += query(i, 'ads.test') + response(i, 'ads.test');
+    root = await Directory.systemTemp.createTemp('adblock-pcap-');
+    for (final directory in ['bin', 'config', 'captures']) {
+      await Directory('${root.path}/$directory').create();
     }
-    await collect('$records\n__TICK__ 1060\n', rows: 2);
-    expect(await sql('SELECT id FROM events ORDER BY id;'), '4\n5');
-    await collect('__TICK__ 90000\n', rows: 2);
-    expect(await sql('SELECT count(*) FROM events;'), '0');
-    await collect(
-      '__TICK__ 90001\n__PID__ 42\n' +
-          query(6, 'ads.test', time: 90002) +
-          response(6, 'ads.test', time: 90002),
-    );
-    expect(await sql('SELECT id FROM events;'), '6');
-  });
-
-  test(
-    'query safely searches, paginates and rejects invalid numeric bounds',
-    () async {
-      var records = setup();
-      for (var i = 1; i <= 3; i++) {
-        records += query(i, 'ads.test') + response(i, 'ads.test');
-      }
-      await collect(records);
-      var result = await run(['query', '--search', 'PIXEL', '--limit', '2']);
-      expect(result.exitCode, 0, reason: '${result.stderr}');
-      expect('${result.stdout}', contains('S|3|3|1001|1001|1000'));
-      expect(
-        '${result.stdout}'.split('\n').where((s) => s.startsWith('R|')).length,
-        2,
-      );
-      result = await run(['query', '--before', '2']);
-      expect('${result.stdout}', contains('R|1|'));
-      expect('${result.stdout}', isNot(contains('R|2|')));
-      result = await run([
-        'query',
-        '--search',
-        "' OR 1=1; DROP TABLE events; --",
-      ]);
-      expect(result.exitCode, 0);
-      expect('${result.stdout}', contains('S|3|0|'));
-      expect(await sql('SELECT count(*) FROM events;'), '3');
-      expect(
-        (await run(['query', '--before', '1;DELETE FROM events'])).exitCode,
-        isNot(0),
-      );
-      expect((await run(['query', '--limit', '10000'])).exitCode, isNot(0));
-    },
-  );
-
-  Future<void> lifecycleFixture() async {
-    await Directory('${root.path}/config').create();
-    env.addAll({
+    db = '${root.path}/report.sqlite';
+    now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    env = {
+      'PATH': '${root.path}/bin:/usr/sbin:/usr/bin:/bin',
       'FAKE_CONFIG': '${root.path}/config',
       'SERVICE_LOG': '${root.path}/services',
       'OPENWALLA_ADBLOCK_INIT': '${root.path}/bin/reports',
+      'OPENWALLA_ADBLOCK_SERVICE': '${root.path}/bin/adblock',
       'OPENWALLA_DNSMASQ_INIT': '${root.path}/bin/dnsmasq',
       'OPENWALLA_ADBLOCK_PARSER': parser,
       'OPENWALLA_RUNTIME_DIR': root.path,
-      'OPENWALLA_DNSMASQ_PID_DIR': root.path,
       'OPENWALLA_DHCP_LEASES': '${root.path}/leases',
-      'LOG_RECORDS': '${root.path}/records',
-      'LOG_PID': '${root.path}/logger.pid',
-    });
+    };
     await File('${root.path}/bin/uci').writeAsString(r'''#!/bin/sh
-if [ "$*" = '-q show dhcp.@dnsmasq[0]' ]; then echo dhcp.cfg1=dnsmasq; exit 0; fi
 [ "$1" != -q ] || shift
 action="$1"; shift
 case "$action" in
@@ -271,153 +223,358 @@ case "$action" in
  *) exit 1;;
 esac
 ''');
-    for (final name in ['reports', 'dnsmasq']) {
-      await File('${root.path}/bin/$name').writeAsString(r'''#!/bin/sh
-printf '%s %s\n' "$(basename "$0")" "$*" >>"$SERVICE_LOG"
-''');
+    // macOS has no flock CLI. Its kernel lock on the inherited descriptor survives
+    // this Perl child and remains held by the importing shell until it exits.
+    await File('${root.path}/bin/flock').writeAsString(
+      "#!/bin/sh\nexec /usr/bin/perl -e 'use Fcntl qw(LOCK_EX LOCK_NB); open(my \$f, \">&=9\") or exit 1; flock(\$f,LOCK_EX|LOCK_NB) or exit 1;'\n",
+    );
+    for (final service in ['reports', 'adblock', 'dnsmasq']) {
+      await File('${root.path}/bin/$service').writeAsString(
+        '#!/bin/sh\nprintf "%s %s\\n" "$service" "\$*" >>"\$SERVICE_LOG"\n',
+      );
     }
-    await File('${root.path}/bin/logread').writeAsString(r'''#!/bin/sh
-echo $$ >"$LOG_PID"
-cat "$LOG_RECORDS"
-exec sleep 600
-''');
-    for (final name in ['uci', 'reports', 'dnsmasq', 'logread']) {
-      await Process.run('chmod', ['+x', '${root.path}/bin/$name']);
+    for (final file in ['uci', 'flock', 'reports', 'adblock', 'dnsmasq']) {
+      await Process.run('chmod', ['+x', '${root.path}/bin/$file']);
     }
-    for (final entry in {
-      'openwalla.adblock_reports.db_path': db,
-      'adblock.global.adb_dns': 'dnsmasq',
-      'adblock.global.adb_enabled': '1',
-      'adblock.global.adb_dnsdir': root.path,
-    }.entries) {
-      await File('${root.path}/config/${entry.key}').writeAsString(entry.value);
-    }
-  }
+    await config('openwalla.adblock_reports.db_path', db);
+    await config('adblock.global.adb_enabled', '1');
+    await config('adblock.global.adb_report', '1');
+    await config('adblock.global.adb_reportdir', '${root.path}/captures');
+    await File('${root.path}/leases').writeAsString(
+      '0 aa:bb:cc:dd:ee:ff 192.168.1.20 Pixel *\n0 aa:bb:cc:dd:ee:ff 2001:db8::14 Pixel *\n',
+    );
+    expect((await run(['init-db'])).exitCode, 0);
+  });
+  tearDown(() => root.delete(recursive: true));
 
   test(
-    'reports toggle restores original logging and preserves preference with AdBlock off',
+    'imports real UDP/TCP/IPv6 allowed and blocked traffic, skipping failures',
     () async {
-      await lifecycleFixture();
-      var result = await run(['configure', '1']);
-      expect(result.exitCode, 0, reason: '${result.stderr}');
+      await pcap('adb_report.pcap0', [
+        (100, _packet(1, 'github.com')),
+        (200, _packet(2, 'ads.test')),
+        (300, _packet(2, 'ads.test', reply: true, outcome: 'blocked')),
+        (400, _packet(1, 'github.com', reply: true)),
+        (500, _packet(3, 'failed.test')),
+        (600, _packet(3, 'failed.test', reply: true, outcome: 'failed')),
+        (700, _packet(4, 'v6.test', ipv6: true)),
+        (800, _packet(4, 'v6.test', ipv6: true, reply: true)),
+        (900, _packet(5, 'tcp.test', tcp: true)),
+        (1000, _packet(5, 'tcp.test', tcp: true, reply: true)),
+      ]);
+      await collected();
       expect(
-        await File('${root.path}/config/dhcp.cfg1.logqueries').readAsString(),
-        '1\n',
-      );
-      await File(
-        '${root.path}/config/adblock.global.adb_enabled',
-      ).writeAsString('0');
-      result = await run(['configure', '1']);
-      expect(result.exitCode, 0, reason: '${result.stderr}');
-      expect(
-        await File(
-          '${root.path}/config/openwalla.adblock_reports.enabled',
-        ).readAsString(),
-        '1\n',
-      );
-      expect(
-        File('${root.path}/config/dhcp.cfg1.logqueries').existsSync(),
-        isFalse,
+        await sql('SELECT domain,outcome FROM events ORDER BY id;'),
+        'ads.test|blocked\ngithub.com|allowed\nv6.test|allowed\ntcp.test|allowed',
       );
       expect(
-        await File('${root.path}/services').readAsString(),
-        contains('reports stop'),
+        await sql("SELECT count(*) FROM events WHERE device_name='Pixel';"),
+        '4',
       );
-      await File(
-        '${root.path}/config/adblock.global.adb_enabled',
-      ).writeAsString('1');
-      await File('${root.path}/config/dhcp.cfg1.logqueries').writeAsString('1');
-      expect((await run(['configure', '1'])).exitCode, 0);
-      expect((await run(['configure', '0'])).exitCode, 0);
-      expect(
-        await File('${root.path}/config/dhcp.cfg1.logqueries').readAsString(),
-        '1',
-      );
-      await File(
-        '${root.path}/config/adblock.global.adb_dns',
-      ).writeAsString('unbound');
-      expect((await run(['configure', '1'])).exitCode, isNot(0));
-      expect((await run(['configure', '0'])).exitCode, 0);
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '4');
     },
   );
 
   test(
-    'service termination flushes pending events and stops its log reader',
+    'joins query/response across rotated files and imports beyond 50 rows',
     () async {
-      await lifecycleFixture();
-      await File(
-        '${root.path}/adb_list.overall',
-      ).writeAsString('local=/ads.test/\n');
-      await File('${root.path}/dnsmasq.cfg1.pid').writeAsString('42');
-      await File(
-        '${root.path}/leases',
-      ).writeAsString('0 aa:bb:cc:dd:ee:ff 192.168.1.20 Pixel *\n');
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 1;
-      await File('${root.path}/records').writeAsString(
-        query(1, 'ads.test', time: now) + response(1, 'ads.test', time: now),
-      );
-      final process = await Process.start('/bin/sh', [
-        helper,
-        'run',
-      ], environment: env);
-      final out = process.stdout.drain<void>();
-      final err = process.stderr
-          .transform(const SystemEncoding().decoder)
-          .join();
-      try {
-        for (
-          var i = 0;
-          i < 40 && !File('${root.path}/logger.pid').existsSync();
-          i++
-        ) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-        expect(File('${root.path}/logger.pid').existsSync(), isTrue);
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-      } finally {
-        process.kill();
+      final queries = <(int, List<int>)>[];
+      final replies = <(int, List<int>)>[];
+      for (var i = 1; i <= 80; i++) {
+        queries.add((i, _packet(i, 'host$i.test')));
+        replies.add((1000 + i, _packet(i, 'host$i.test', reply: true)));
       }
-      expect(
-        await process.exitCode.timeout(const Duration(seconds: 12)),
-        0,
-        reason: await err,
+      await pcap('adb_report.pcap4', queries);
+      await pcap('adb_report.pcap0', replies);
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '80');
+      await File(
+        '${root.path}/captures/adb_report.pcap4',
+      ).rename('${root.path}/captures/adb_report.pcap2');
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '80');
+    },
+  );
+
+  test(
+    'pruned rows are not resurrected by overlapping capture snapshots',
+    () async {
+      await config('openwalla.adblock_reports.retention_rows', '1');
+      await pcap('adb_report.pcap0', [
+        (1, _packet(1, 'a.test')),
+        (2, _packet(1, 'a.test', reply: true)),
+        (3, _packet(2, 'b.test')),
+        (4, _packet(2, 'b.test', reply: true)),
+      ]);
+      await collected();
+      final id = await sql('SELECT id FROM events;');
+      await collected();
+      expect(await sql('SELECT id FROM events;'), id);
+      expect(await sql('SELECT domain FROM events;'), 'b.test');
+    },
+  );
+
+  test(
+    'truncated live tail retries later; corrupt snapshots do not advance progress',
+    () async {
+      final records = [
+        (1, _packet(1, 'a.test')),
+        (2, _packet(1, 'a.test', reply: true)),
+      ];
+      await pcap('adb_report.pcap0', records, partial: true);
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '1');
+      final mark = await sql(
+        "SELECT value FROM metadata WHERE key='capture_watermark';",
       );
-      await out;
+      await File(
+        '${root.path}/captures/adb_report.pcap0',
+      ).writeAsString('not a capture');
+      expect((await run(['collect'])).exitCode, isNot(0));
       expect(
-        await sql('SELECT domain,device_name FROM events;'),
-        'ads.test|Pixel',
+        await sql("SELECT value FROM metadata WHERE key='capture_watermark';"),
+        mark,
       );
-      final pid = (await File('${root.path}/logger.pid').readAsString()).trim();
-      expect((await Process.run('/bin/kill', ['-0', pid])).exitCode, isNot(0));
+      await pcap('adb_report.pcap0', [
+        ...records,
+        (3, _packet(2, 'b.test')),
+        (4, _packet(2, 'b.test', reply: true)),
+      ]);
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '2');
+    },
+  );
+
+  test(
+    'missing capture, disabled native capture and oversized ring fail safely',
+    () async {
+      expect((await run(['collect'])).exitCode, isNot(0));
+      await config('adblock.global.adb_report', '0');
+      expect((await run(['collect'])).exitCode, isNot(0));
+      await config('adblock.global.adb_report', '1');
+      await config('openwalla.adblock_reports.max_snapshot_mb', '1');
+      await File(
+        '${root.path}/captures/adb_report.pcap0',
+      ).writeAsBytes(List.filled(1048577, 0));
+      expect((await run(['collect'])).exitCode, isNot(0));
+      expect(await sql('SELECT count(*) FROM events;'), '0');
       expect(
-        root.listSync().where((f) => f.path.contains('.adblock-reports.')),
+        root.listSync().where(
+          (file) => file.path.contains('.adblock-reports.'),
+        ),
         isEmpty,
       );
     },
   );
 
   test(
-    'deployment replaces capture dependency and preserves minute ping task',
+    'native LuCI output and captures remain untouched; query search/pagination stays valid',
+    () async {
+      final native = File('${root.path}/captures/adb_report.jsn');
+      await native.writeAsString('LuCI snapshot');
+      await pcap('adb_report.pcap0', [
+        (1, _packet(1, 'a.test')),
+        (2, _packet(1, 'a.test', reply: true)),
+      ]);
+      final before = await File(
+        '${root.path}/captures/adb_report.pcap0',
+      ).readAsBytes();
+      await collected();
+      expect(await native.readAsString(), 'LuCI snapshot');
+      expect(
+        await File('${root.path}/captures/adb_report.pcap0').readAsBytes(),
+        before,
+      );
+      final result = await run(['query', '--search', 'Pixel', '--limit', '1']);
+      expect('${result.stdout}', contains('S|1|1|'));
+      expect('${result.stdout}', contains('P|60'));
+      expect('${result.stdout}', contains('|A||allowed'));
+      final escaped = await run([
+        'query',
+        '--search',
+        "' OR 1=1; DROP TABLE events; --",
+      ]);
+      expect(escaped.exitCode, 0);
+      expect(await sql('SELECT count(*) FROM events;'), '1');
+      expect(
+        (await run(['query', '--before', '1;DELETE FROM events'])).exitCode,
+        isNot(0),
+      );
+    },
+  );
+
+  test(
+    'configure restores previous log ownership, enables native once, and disabling importer leaves native enabled',
+    () async {
+      await config('adblock.global.adb_report', '0');
+      await config('openwalla.adblock_reports.logging_section', 'cfg1');
+      await config(
+        'openwalla.adblock_reports.previous_logqueries',
+        '__unset__',
+      );
+      await config('dhcp.cfg1.logqueries', '1');
+      expect((await run(['configure', '1'])).exitCode, 0);
+      expect(
+        File('${root.path}/config/dhcp.cfg1.logqueries').existsSync(),
+        isFalse,
+      );
+      expect(
+        await File(
+          '${root.path}/config/adblock.global.adb_report',
+        ).readAsString(),
+        '1\n',
+      );
+      expect(
+        await File('${root.path}/services').readAsString(),
+        contains('adblock restart'),
+      );
+      await File('${root.path}/services').writeAsString('');
+      expect((await run(['configure', '1'])).exitCode, 0);
+      expect(
+        await File('${root.path}/services').readAsString(),
+        isNot(contains('adblock restart')),
+      );
+      expect((await run(['configure', '0'])).exitCode, 0);
+      expect(
+        await File(
+          '${root.path}/config/adblock.global.adb_report',
+        ).readAsString(),
+        '1\n',
+      );
+    },
+  );
+
+  test('new capture import preserves legacy database rows', () async {
+    await sql('ALTER TABLE events DROP COLUMN outcome;');
+    await sql(
+      "INSERT INTO events(timestamp,client_ip,domain,qtype,matched_rule,event_key) VALUES(${now - 10},'192.168.1.20','legacy.test','A','legacy.test','old-key');",
+    );
+    await pcap('adb_report.pcap0', [
+      (1, _packet(1, 'a.test')),
+      (2, _packet(1, 'a.test', reply: true)),
+    ]);
+    await collected();
+    expect(
+      await sql('SELECT domain FROM events ORDER BY id;'),
+      'legacy.test\na.test',
+    );
+    expect(
+      await sql("SELECT outcome FROM events WHERE domain='legacy.test';"),
+      'blocked',
+    );
+  });
+
+  test(
+    'SQLite write failure rolls back progress and retries the same capture',
+    () async {
+      await pcap('adb_report.pcap0', [
+        (1, _packet(1, 'retry.test')),
+        (2, _packet(1, 'retry.test', reply: true)),
+      ]);
+      await sql(
+        "CREATE TRIGGER reject_import BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'injected failure'); END;",
+      );
+      expect((await run(['collect'])).exitCode, isNot(0));
+      expect(
+        await sql(
+          "SELECT count(*) FROM metadata WHERE key='capture_watermark';",
+        ),
+        '0',
+      );
+      await sql('DROP TRIGGER reject_import;');
+      await collected();
+      expect(await sql('SELECT domain FROM events;'), 'retry.test');
+    },
+  );
+
+  test('concurrent importer lock prevents overlapping work', () async {
+    await pcap('adb_report.pcap0', [
+      (1, _packet(1, 'lock.test')),
+      (2, _packet(1, 'lock.test', reply: true)),
+    ]);
+    final holder = await Process.start('/usr/bin/perl', [
+      '-e',
+      r'$|=1; open(my $f, ">", $ARGV[0]) or die; flock($f,2) or die; print "ready\n"; sleep 60;',
+      '${root.path}/adblock-import.lock',
+    ]);
+    final errors = holder.stderr.drain<void>();
+    final ready = holder.stdout.transform(const SystemEncoding().decoder).first;
+    try {
+      expect(
+        await ready.timeout(const Duration(seconds: 5)),
+        contains('ready'),
+      );
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '0');
+    } finally {
+      holder.kill();
+      await holder.exitCode;
+      await errors;
+    }
+    await collected();
+    expect(await sql('SELECT count(*) FROM events;'), '1');
+  });
+
+  test(
+    'service termination stops its wait and leaves native captures intact',
+    () async {
+      await pcap('adb_report.pcap0', [
+        (1, _packet(1, 'service.test')),
+        (2, _packet(1, 'service.test', reply: true)),
+      ]);
+      final service = await Process.start('/bin/sh', [
+        helper,
+        'run',
+      ], environment: env);
+      final output = service.stdout.drain<void>();
+      final errors = service.stderr
+          .transform(const SystemEncoding().decoder)
+          .join();
+      try {
+        for (
+          var i = 0;
+          i < 60 && await sql('SELECT count(*) FROM events;') == '0';
+          i++
+        ) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(await sql('SELECT count(*) FROM events;'), '1');
+      } finally {
+        service.kill();
+      }
+      expect(
+        await service.exitCode.timeout(const Duration(seconds: 10)),
+        0,
+        reason: await errors,
+      );
+      await output;
+      expect(
+        root.listSync().where(
+          (file) => file.path.contains('.adblock-reports.'),
+        ),
+        isEmpty,
+      );
+      expect(
+        File('${root.path}/captures/adb_report.pcap0').existsSync(),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'installer enables native reporting and deploys the shared importer',
     () {
       final installer = File(
         'openwrt-setup/standalone/install-adblock.sh',
       ).readAsStringSync();
       expect(installer, contains('openwalla-adblock-reports.awk'));
-      expect(installer, contains('sqlite3-cli'));
-      expect(installer, isNot(contains('install_pkg_if_available "tcpdump')));
-      final minute = File(
-        'openwrt-setup/files/Openwalla-1min-run.sh',
-      ).readAsStringSync();
-      expect(minute, contains(r'"$PING_SCRIPT"'));
-      expect(minute, isNot(contains('report gen')));
-      final sync = File(
-        'openwrt-setup/files/openwalla-state-sync.sh',
-      ).readAsStringSync();
-      expect(sync, contains(r'save_sqlite "$adblock_db"'));
+      expect(installer, contains('set_uci adblock.global.adb_report "1"'));
       expect(
-        sync,
-        contains(r'restore_copy "$state_dir/openwalla-adblock.sqlite"'),
+        installer,
+        isNot(contains('set_uci adblock.global.adb_report "0"')),
       );
+      expect(installer, contains('interval_seconds 60'));
     },
   );
 }

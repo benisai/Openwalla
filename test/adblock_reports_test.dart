@@ -18,6 +18,7 @@ class _State extends ChangeNotifier implements AppState {
   bool fail = false;
   bool empty = false;
   bool paginate = false;
+  bool mixed = false;
   int reads = 0;
   final cursors = <int?>[];
   Completer<AdblockReport?>? gate;
@@ -32,6 +33,13 @@ class _State extends ChangeNotifier implements AppState {
     if (fail) throw StateError('Disconnected');
     if (gate != null) return gate!.future;
     if (empty) return AdblockReport.parse('S|0|0|0|0|0');
+    if (mixed) {
+      return AdblockReport.parse(
+        'S|2|2|1|100|0\n'
+        'R|2|100|192.168.1.20||Pixel|github.com|A||allowed\n'
+        'R|1|99|192.168.1.20||Pixel|ads.test|A|ads.test|blocked',
+      );
+    }
     if (paginate && beforeId == null) {
       return AdblockReport.parse(sample(), limit: 1);
     }
@@ -66,10 +74,57 @@ void main() {
       '{}',
       'S|invalid|0|0|0|0',
       'S|1|1|0|0|0\nR|1',
+      'S|0|0|0|0|0\nP|0',
+      'S|1|1|0|0|0\nR|1|100|192.168.1.2|||test.com|A||failed',
     ]) {
       expect(() => AdblockReport.parse(value), throwsFormatException);
     }
   });
+
+  test(
+    'native importer interval is parsed without requiring it from older helpers',
+    () {
+      expect(
+        AdblockReport.parse('S|0|0|0|0|0\nP|300').collectionInterval,
+        const Duration(minutes: 5),
+      );
+      expect(
+        AdblockReport.parse(sample()).collectionInterval,
+        const Duration(minutes: 1),
+      );
+    },
+  );
+
+  test('parses allowed outcomes and defaults legacy rows to blocked', () {
+    final report = AdblockReport.parse(
+      'S|2|2|1|100|0\n'
+      'R|2|100|192.168.1.20||Pixel|github.com|A||allowed\n'
+      'R|1|99|192.168.1.20||Pixel|ads.test|A|ads.test|blocked',
+    );
+    expect(report.requests.first.isBlocked, isFalse);
+    expect(report.requests.first.matchedRule, isEmpty);
+    expect(report.requests.last.isBlocked, isTrue);
+    expect(AdblockReport.parse(sample()).requests.first.isBlocked, isTrue);
+  });
+
+  test(
+    'parses full retained totals and hourly activity independently of pagination',
+    () {
+      final report = AdblockReport.parse(
+        'S|100|100|1|100|100|75|25\n'
+        'H|3600|40|10\nH|7200|35|15\n'
+        'R|2|100|192.168.1.20||Pixel|github.com|A||allowed\n'
+        'R|1|99|192.168.1.20||Pixel|ads.test|A|ads.test|blocked',
+        limit: 1,
+      );
+      expect(report.allowed, 75);
+      expect(report.blocked, 25);
+      expect(report.hours.length, 2);
+      expect(report.hours.first.blocked, 10);
+      expect(report.requests.length, 1);
+      expect(report.hasMore, isTrue);
+    },
+  );
 
   Future<void> mount(WidgetTester tester, _State state) async {
     addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
@@ -116,11 +171,25 @@ void main() {
     expect(find.textContaining('Could not read reports.'), findsOneWidget);
   });
   testWidgets(
+    'shows allowed and blocked labels without calling all traffic blocked',
+    (tester) async {
+      await mount(tester, _State()..mixed = true);
+      expect(find.text('2 DNS queries'), findsOneWidget);
+      expect(find.textContaining('Allowed'), findsOneWidget);
+      expect(
+        find.textContaining('Blocked - AdBlock rule: ads.test'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.check_circle_outline_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.block_rounded), findsOneWidget);
+    },
+  );
+  testWidgets(
     'empty database is distinct from a failure and polls for new rows',
     (tester) async {
       final state = _State()..empty = true;
       await mount(tester, state);
-      expect(find.text('No blocked DNS queries recorded yet.'), findsOneWidget);
+      expect(find.text('No DNS queries recorded yet.'), findsOneWidget);
       state.empty = false;
       await tester.pump(const Duration(minutes: 1));
       await tester.pumpAndSettle();

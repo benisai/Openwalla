@@ -20,6 +20,7 @@ install_first_available_pkg "vnstat" vnstat2 vnstat
 install_first_available_pkg "sqlite-cli" sqlite3-cli sqlite3
 install_pkg_if_available "conntrack"
 install_pkg_if_available "qrencode"
+install_existing_adblock_capture_package || exit 1
 
 ensure_openwalla_config
 install_rpcd_acl

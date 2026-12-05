@@ -167,7 +167,7 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${report.total} blocked queries',
+                      '${report.total} DNS queries',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     Text(
@@ -175,8 +175,9 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen> {
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     if (report.heartbeat == null ||
-                        DateTime.now().difference(report.heartbeat!).inMinutes >
-                            2)
+                        DateTime.now().difference(report.heartbeat!) >
+                            report.collectionInterval * 2 +
+                                const Duration(minutes: 1))
                       Text(
                         'Collection is not active',
                         style: TextStyle(color: colors.onSurfaceVariant),
@@ -200,7 +201,7 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen> {
                                   ? 'Report unavailable'
                                   : _search.text.trim().isNotEmpty
                                   ? 'No matching queries'
-                                  : 'No blocked DNS queries recorded yet.',
+                                  : 'No DNS queries recorded yet.',
                               textAlign: TextAlign.center,
                             ),
                           ),
@@ -228,8 +229,12 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen> {
                           final row = _rows[index];
                           return ListTile(
                             leading: Icon(
-                              Icons.block_rounded,
-                              color: colors.error,
+                              row.isBlocked
+                                  ? Icons.block_rounded
+                                  : Icons.check_circle_outline_rounded,
+                              color: row.isBlocked
+                                  ? colors.error
+                                  : Colors.green,
                             ),
                             title: Text(
                               row.domain,
@@ -242,7 +247,11 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen> {
                                 if (row.deviceName.isNotEmpty) row.client,
                                 if (row.mac.isNotEmpty) row.mac,
                                 '${row.timestamp.toLocal().toString().split('.').first} - ${row.type}',
-                                'AdBlock rule: ${row.matchedRule}',
+                                row.isBlocked
+                                    ? row.matchedRule.isEmpty
+                                          ? 'Blocked - DNS response: NXDOMAIN'
+                                          : 'Blocked - AdBlock rule: ${row.matchedRule}'
+                                    : 'Allowed',
                               ].join('\n'),
                             ),
                           );

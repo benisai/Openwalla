@@ -155,6 +155,24 @@ install_pkg_if_available() {
 	esac
 }
 
+install_adblock_capture_package() {
+	if [ "$(uci -q get adblock.global.adb_repiface 2>/dev/null)" = any ]; then
+		install_pkg_if_available "tcpdump"
+	elif have_cmd tcpdump; then
+		log "tcpdump is already available; skipping tcpdump-mini."
+	else
+		install_pkg_if_available "tcpdump-mini"
+	fi
+}
+
+install_existing_adblock_capture_package() {
+	if have_cmd adblock.sh || [ -x /etc/init.d/adblock ]; then
+		log "Existing AdBlock detected; checking DNS capture dependency."
+		install_adblock_capture_package || return 1
+		log "Restart AdBlock if capture was missing; existing AdBlock settings are unchanged."
+	fi
+}
+
 install_first_available_pkg() {
 	label="$1"
 	shift

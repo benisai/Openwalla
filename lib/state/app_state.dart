@@ -14,6 +14,7 @@ import 'package:openwalla/services/router_install_service.dart';
 import 'package:openwalla/services/repeater_reconnect_service.dart';
 import 'package:openwalla/services/repeater_removal_service.dart';
 import 'package:openwalla/services/router_system_settings_service.dart';
+import 'package:openwalla/services/adblock_exclusions_service.dart';
 import 'package:openwalla/services/vlan_discovery_service.dart';
 import 'package:openwalla/services/throughput_service.dart';
 import 'package:openwalla/models/client.dart';
@@ -9074,6 +9075,39 @@ done | sort -nr | head -n ''' +
   Future<void> setAdblockReportsEnabled(OpenwrtAdblockSettings settings) =>
       saveAdblockSettings(settings);
 
+  AdblockExclusionsService _adblockExclusionsService() {
+    final router = selectedRouter;
+    final auth = _authService?.sysauth;
+    if (router == null ||
+        auth == null ||
+        _apiService == null ||
+        offlineViewing) {
+      throw StateError('Connect to the router to manage AdBlock exclusions.');
+    }
+    return AdblockExclusionsService(
+      call: (object, method, params) => _apiService!.call(
+        router.ipAddress,
+        auth,
+        router.useHttps,
+        object: object,
+        method: method,
+        params: params,
+      ),
+    );
+  }
+
+  Future<AdblockExclusions> fetchAdblockExclusions() =>
+      _adblockExclusionsService().load();
+
+  Future<void> saveAdblockExclusions({
+    required Set<String> macs,
+    required String ipv4,
+    required String ipv6,
+  }) async {
+    await _adblockExclusionsService().save(macs: macs, ipv4: ipv4, ipv6: ipv6);
+    notifyListeners();
+  }
+
   Future<void> saveAdblockSettings(OpenwrtAdblockSettings settings) async {
     if (_reviewerModeEnabled) {
       notifyListeners();
@@ -9101,7 +9135,7 @@ done | sort -nr | head -n ''' +
       );
       if (!_rpcCallSucceeded(check)) {
         throw StateError(
-          'Update AdBlock in Router Setup to install reporting. Reports require dnsmasq.',
+          'Update AdBlock in Router Setup to install native capture reporting.',
         );
       }
     }
@@ -9135,7 +9169,6 @@ done | sort -nr | head -n ''' +
       values: {
         'adb_enabled': settings.enabled ? '1' : '0',
         'adb_safesearch': settings.safeSearch ? '1' : '0',
-        'adb_report': '0',
         'adb_trigger': settings.triggerInterface.trim().isEmpty
             ? 'wan'
             : settings.triggerInterface.trim(),
