@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:openwalla/widgets/summary_tile_content.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openwalla/models/client.dart';
 import 'package:openwalla/main.dart';
@@ -296,12 +297,31 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                             SizedBox(height: LuciSpacing.md),
                             _clientStatsLayout([
                               for (var index = 0; index < 3; index++)
-                                LuciSkeleton(
-                                  width: double.infinity,
-                                  height: double.infinity,
-                                  borderRadius: BorderRadius.circular(
-                                    LuciSpacing.sm,
-                                  ),
+                                Stack(
+                                  key: ValueKey('device-status-loading-$index'),
+                                  children: [
+                                    const Opacity(
+                                      opacity: 0,
+                                      child: Padding(
+                                        padding: EdgeInsets.all(1),
+                                        child: SummaryTileContent(
+                                          label: 'Online',
+                                          count: '0',
+                                          icon: Icons.wifi_rounded,
+                                          color: Colors.transparent,
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned.fill(
+                                      child: LuciSkeleton(
+                                        width: double.infinity,
+                                        height: double.infinity,
+                                        borderRadius: BorderRadius.circular(
+                                          LuciSpacing.sm,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                             ]),
                             SizedBox(height: LuciSpacing.md),
@@ -527,20 +547,13 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
     );
   }
 
-  Widget _clientStatsLayout(List<Widget> tiles) => LayoutBuilder(
-    builder: (context, constraints) => SizedBox(
-      height: ((constraints.maxWidth - 12 * (tiles.length - 1)) / tiles.length)
-          .clamp(0.0, 152.0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var index = 0; index < tiles.length; index++) ...[
-            if (index > 0) const SizedBox(width: 12),
-            Expanded(child: tiles[index]),
-          ],
-        ],
-      ),
-    ),
+  Widget _clientStatsLayout(List<Widget> tiles) => Row(
+    children: [
+      for (var index = 0; index < tiles.length; index++) ...[
+        if (index > 0) const SizedBox(width: 10),
+        Expanded(child: tiles[index]),
+      ],
+    ],
   );
 
   int _compareClients(Client left, Client right) {
@@ -956,7 +969,6 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
         borderRadius: BorderRadius.circular(8),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
             color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.34),
             borderRadius: BorderRadius.circular(8),
@@ -972,64 +984,12 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
               ),
             ],
           ),
-          child: LayoutBuilder(
-            builder: (context, constraints) => FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: SizedBox(
-                width: constraints.maxWidth,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Icon(icon, color: color, size: 22),
-                        if (isSelected)
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: color,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        count.toString(),
-                        style: TextStyle(
-                          color: colorScheme.onSurface,
-                          fontSize: 24,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0,
-                          height: 1,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      label,
-                      style: TextStyle(
-                        color: colorScheme.onSurfaceVariant,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0,
-                        height: 1.05,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-            ),
+          child: SummaryTileContent(
+            label: label,
+            count: count.toString(),
+            icon: icon,
+            color: color,
+            selected: isSelected,
           ),
         ),
       ),

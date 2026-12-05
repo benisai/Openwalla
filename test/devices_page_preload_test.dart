@@ -9,6 +9,7 @@ import 'package:openwalla/models/router.dart';
 import 'package:openwalla/screens/clients_screen.dart';
 import 'package:openwalla/state/app_state.dart';
 import 'package:openwalla/widgets/luci_loading_states.dart';
+import 'package:openwalla/widgets/summary_tile_content.dart';
 
 class _DeviceState extends ChangeNotifier implements AppState {
   final List<Client> preloaded;
@@ -39,11 +40,46 @@ class _DeviceState extends ChangeNotifier implements AppState {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _LoadingDeviceState extends _DeviceState {
+  _LoadingDeviceState() : super([]);
+
+  @override
+  List<Client>? devicesPageData({bool aggregate = false}) => null;
+}
+
 void main() {
+  testWidgets('tablet loading tiles retain the loaded tile height', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final state = _LoadingDeviceState();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [appStateProvider.overrideWith((ref) => state)],
+        child: const MaterialApp(home: ClientsScreen()),
+      ),
+    );
+    await tester.pump();
+    final loadingSize = tester.getSize(
+      find.byKey(const ValueKey('device-status-loading-0')),
+    );
+    state.pending.complete([]);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byKey(const ValueKey('device-status-Online'))),
+      loadingSize,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final width in [320.0, 390.0, 800.0, 1280.0]) {
     for (final scale in [1.0, 1.5]) {
       testWidgets(
-        'device status tiles fill width with capped height at $width and text scale $scale',
+        'device status tiles match dashboard sizing at $width and text scale $scale',
         (tester) async {
           tester.view.physicalSize = Size(width, 1000);
           tester.view.devicePixelRatio = 1;
@@ -51,6 +87,42 @@ void main() {
           addTearDown(tester.view.resetDevicePixelRatio);
           tester.platformDispatcher.textScaleFactorTestValue = scale;
           addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      for (final label in [
+                        'Devices',
+                        'Notifications',
+                        'Rules',
+                      ]) ...[
+                        if (label != 'Devices') const SizedBox(width: 10),
+                        Expanded(
+                          child: Container(
+                            key: ValueKey('reference-$label'),
+                            decoration: BoxDecoration(border: Border.all()),
+                            child: SummaryTileContent(
+                              label: label,
+                              count: '2',
+                              icon: Icons.devices_rounded,
+                              color: Colors.blue,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          final dashboardTileSize = tester.getSize(
+            find.byKey(const ValueKey('reference-Devices')),
+          );
+          await tester.pumpWidget(const SizedBox.shrink());
           final state = _DeviceState([
             Client(
               ipAddress: '192.168.1.2',
@@ -68,9 +140,8 @@ void main() {
           for (final label in ['Online', 'Blocked', 'Offline']) {
             final tile = find.byKey(ValueKey('device-status-$label'));
             final size = tester.getSize(tile);
-            final expectedWidth = (width - 32 - 24) / 3;
-            expect(size.width, closeTo(expectedWidth, 0.01));
-            expect(size.height, closeTo(expectedWidth.clamp(0, 152), 0.01));
+            expect(size.width, closeTo(dashboardTileSize.width, 0.01));
+            expect(size.height, closeTo(dashboardTileSize.height, 0.01));
           }
           expect(
             tester

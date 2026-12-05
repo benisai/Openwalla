@@ -7,6 +7,7 @@ import 'package:openwalla/state/app_state.dart';
 import 'package:openwalla/main.dart';
 import 'package:openwalla/models/system_resource_metrics.dart';
 import 'package:openwalla/widgets/luci_app_bar.dart';
+import 'package:openwalla/widgets/summary_tile_content.dart';
 import 'package:openwalla/widgets/offline_snapshot_banner.dart';
 import 'package:openwalla/widgets/dashboard_quarantine_banner.dart';
 import 'package:openwalla/widgets/dashboard_network_panel.dart';
@@ -292,36 +293,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     required Color color,
     VoidCallback? onTap,
   }) {
-    final colorScheme = Theme.of(context).colorScheme;
-
     return _buildOpenwallaCard(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
+      padding: EdgeInsets.zero,
       onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color, size: 20),
-          const SizedBox(height: 12),
-          Text(
-            count,
-            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-              color: colorScheme.onSurface,
-              fontWeight: FontWeight.w900,
-              letterSpacing: 0,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
+      child: SummaryTileContent(
+        label: label,
+        count: count,
+        icon: icon,
+        color: color,
       ),
     );
   }
