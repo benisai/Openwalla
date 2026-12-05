@@ -527,15 +527,16 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
     );
   }
 
-  Widget _clientStatsLayout(List<Widget> tiles) => Align(
-    alignment: Alignment.center,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 480),
+  Widget _clientStatsLayout(List<Widget> tiles) => LayoutBuilder(
+    builder: (context, constraints) => SizedBox(
+      height: ((constraints.maxWidth - 12 * (tiles.length - 1)) / tiles.length)
+          .clamp(0.0, 152.0),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var index = 0; index < tiles.length; index++) ...[
             if (index > 0) const SizedBox(width: 12),
-            Expanded(child: AspectRatio(aspectRatio: 1, child: tiles[index])),
+            Expanded(child: tiles[index]),
           ],
         ],
       ),

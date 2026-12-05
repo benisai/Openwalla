@@ -43,7 +43,7 @@ void main() {
   for (final width in [320.0, 390.0, 800.0, 1280.0]) {
     for (final scale in [1.0, 1.5]) {
       testWidgets(
-        'device status tiles stay square at $width and text scale $scale',
+        'device status tiles fill width with capped height at $width and text scale $scale',
         (tester) async {
           tester.view.physicalSize = Size(width, 1000);
           tester.view.devicePixelRatio = 1;
@@ -68,9 +68,24 @@ void main() {
           for (final label in ['Online', 'Blocked', 'Offline']) {
             final tile = find.byKey(ValueKey('device-status-$label'));
             final size = tester.getSize(tile);
-            expect(size.width, closeTo(size.height, 0.01));
-            expect(size.width, lessThanOrEqualTo(152));
+            final expectedWidth = (width - 32 - 24) / 3;
+            expect(size.width, closeTo(expectedWidth, 0.01));
+            expect(size.height, closeTo(expectedWidth.clamp(0, 152), 0.01));
           }
+          expect(
+            tester
+                .getTopLeft(find.byKey(const ValueKey('device-status-Online')))
+                .dx,
+            closeTo(16, 0.01),
+          );
+          expect(
+            tester
+                .getTopRight(
+                  find.byKey(const ValueKey('device-status-Offline')),
+                )
+                .dx,
+            closeTo(width - 16, 0.01),
+          );
           await tester.tap(find.byKey(const ValueKey('device-status-Offline')));
           await tester.pump();
           expect(find.text('No Offline Clients'), findsOneWidget);
