@@ -65,6 +65,13 @@ class _WifiState extends ChangeNotifier implements AppState {
     notifyListeners();
   }
 
+  void updatePassword() {
+    final values = data['uciWirelessConfig']['values'] as Map;
+    values['default_radio0']['encryption'] = 'psk2';
+    values['default_radio0']['key'] = 'test-password';
+    notifyListeners();
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -78,6 +85,51 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
   });
+  testWidgets(
+    'disabled Wi-Fi expansion does not overwrite tab scroll state after a password update',
+    (tester) async {
+      final state = _WifiState();
+      final values = state.data['uciWirelessConfig']['values'] as Map;
+      values['radio1']['disabled'] = '1';
+      values['upstream'] = {
+        '.type': 'wifi-iface',
+        'device': 'radio0',
+        'mode': 'sta',
+        'ssid': 'Upstream',
+        'encryption': 'psk2',
+      };
+      final bucket = PageStorageBucket();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appStateProvider.overrideWith((ref) => state)],
+          child: MaterialApp(
+            home: PageStorage(
+              bucket: bucket,
+              child: const InterfacesScreen(wirelessOnly: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Disabled Wi-Fi'));
+      await tester.pumpAndSettle();
+      state.updatePassword();
+      await tester.pumpAndSettle();
+      final wifiList = find.byKey(const PageStorageKey('wifi-access-points'));
+      // Scroll positions may be absent or doubles, never ExpansionTile's bool.
+      expect(bucket.readState(tester.element(wifiList)), isNot(isA<bool>()));
+      for (var i = 0; i < 3; i++) {
+        await tester.tap(find.text('Repeater'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('Wi-Fi').first);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Disabled Wi-Fi'), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets(
     'Wi-Fi list does not inherit an unrelated scroll offset on entry',
     (tester) async {

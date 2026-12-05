@@ -1913,6 +1913,7 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
         child: Theme(
           data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
           child: ExpansionTile(
+            key: const PageStorageKey('disabled-wireless-expansion'),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8),
             ),
