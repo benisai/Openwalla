@@ -18,6 +18,8 @@ import 'package:openwalla/services/adblock_exclusions_service.dart';
 import 'package:openwalla/services/vlan_discovery_service.dart';
 import 'package:openwalla/services/throughput_service.dart';
 import 'package:openwalla/models/client.dart';
+import 'package:openwalla/models/live_device_traffic.dart';
+export 'package:openwalla/models/live_device_traffic.dart';
 import 'package:openwalla/models/adblock_report.dart';
 import 'package:openwalla/models/usage_chart_unit.dart';
 import 'package:openwalla/models/ethernet_port.dart';
@@ -1356,20 +1358,6 @@ class StatisticsPreloadData {
   });
 
   List<VnstatUsageSample>? samplesFor(String key) => usageSamples[key];
-}
-
-class LiveDeviceTrafficCounter {
-  final String ip;
-  final String mac;
-  final int downloadBytes;
-  final int uploadBytes;
-
-  const LiveDeviceTrafficCounter({
-    required this.ip,
-    required this.mac,
-    required this.downloadBytes,
-    required this.uploadBytes,
-  });
 }
 
 class OpenwallaDeviceRecord {
@@ -7035,7 +7023,7 @@ done | sort -nr | head -n ''' +
     final router = _routerService?.selectedRouter;
     final sysauth = _authService?.sysauth;
     if (router == null || sysauth == null || _apiService == null) {
-      return const [];
+      throw StateError('No authenticated router selected');
     }
 
     try {
@@ -7047,15 +7035,21 @@ done | sort -nr | head -n ''' +
         method: 'exec',
         params: {
           'command': '/usr/bin/openwalla-device-traffic-summary',
-          'params': const [],
+          'params': const ['--flows'],
         },
         context: context,
       );
-      return _parseLiveDeviceTrafficCounters(_commandOutput(result));
+      final output = _commandOutput(result).trim();
+      if (!output.startsWith('[')) {
+        throw StateError(
+          'Live traffic helper unavailable; update router scripts',
+        );
+      }
+      return _parseLiveDeviceTrafficCounters(output);
     } catch (e, stack) {
       Logger.warning('Optional live device traffic fetch failed: $e');
       Logger.debug('Optional live device traffic stack: $stack');
-      return const [];
+      rethrow;
     }
   }
 
@@ -7076,14 +7070,16 @@ done | sort -nr | head -n ''' +
               mac: _normalizeMacAddress(row['mac']?.toString() ?? ''),
               downloadBytes: _asInt(row['rx_bytes']),
               uploadBytes: _asInt(row['tx_bytes']),
+              flowKey: row['flow_key']?.toString() ?? '',
+              station: row['station'] == true,
             );
           })
-          .where((row) => row.ip.isNotEmpty)
+          .where((row) => row.ip.isNotEmpty || row.mac.isNotEmpty)
           .toList();
     } catch (e, stack) {
       Logger.debug('Unable to parse live device traffic output: $e');
       Logger.debug('Live device traffic parse stack: $stack');
-      return const [];
+      rethrow;
     }
   }
 

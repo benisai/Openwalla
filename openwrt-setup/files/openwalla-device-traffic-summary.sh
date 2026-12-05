@@ -2,9 +2,8 @@
 
 # Openwalla live device traffic summary for OpenWrt.
 #
-# This helper is intentionally one-shot: it reads conntrack byte counters and
-# emits cumulative per-device upload/download totals as JSON. The app polls this
-# script and calculates live speed from byte deltas, keeping router load low.
+# This helper is one-shot. --flows emits individual conntrack counters plus
+# Wi-Fi station counters; the default retains legacy per-device totals.
 #
 # Core approach adapted from luci-app-trafficctl's Apache-2.0 licensed
 # conntrack counter method:
@@ -12,6 +11,11 @@
 
 PATH="/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
+
+# Per-flow mode lets the app difference connections before summing devices.
+# Keep the original aggregate response for older app versions.
+flow_mode=0
+[ "$1" = "--flows" ] && flow_mode=1
 
 conntrack_source() {
 	if [ -r /proc/net/nf_conntrack ]; then
@@ -106,9 +110,10 @@ NF == 5 {
 
 local_ips="$(local_ipv4_addresses | tr '\n' ' ')"
 
-[ -z "$subnet_spec" ] && { echo '[]'; exit 0; }
+[ -z "$subnet_spec" ] && [ "$flow_mode" = 0 ] && { echo '[]'; exit 0; }
 
-conntrack_source | awk -v spec="$subnet_spec" -v localips="$local_ips" '
+{
+conntrack_source | awk -v spec="$subnet_spec" -v localips="$local_ips" -v flows="$flow_mode" '
 function ip2int(ip, a) {
 	split(ip, a, ".")
 	return a[1] * 16777216 + a[2] * 65536 + a[3] * 256 + a[4]
@@ -154,8 +159,11 @@ BEGIN {
 	src_count = 0
 	dst_count = 0
 	byte_count = 0
+	flow_key = $1 "|" $2
+	if ($1 == "ipv4" || $1 == "ipv6") flow_key = flow_key "|" $3
 
 	for (i = 1; i <= NF; i++) {
+		if ($i ~ /^(src|dst|sport|dport|zone|id|type|code)=/) flow_key = flow_key "|" $i
 		if (index($i, "src=") == 1) {
 			src_count++
 			src[src_count] = substr($i, 5)
@@ -171,10 +179,8 @@ BEGIN {
 	client = ""
 	if (src_count >= 1 && subnet_idx(src[1]) > 0) {
 		client = src[1]
-	} else if (src_count >= 2 && dst_count >= 2 && subnet_idx(dst[2]) > 0) {
-		client = dst[2]
-	} else if (src_count >= 1 && dst_count >= 2 && src[1] != dst[2] && is_ipv4(src[1]) && !(src[1] in local)) {
-		client = src[1]
+	} else if (src_count >= 2 && subnet_idx(src[2]) > 0) {
+		client = src[2]
 	}
 
 	if (client == "" || client in local) next
@@ -184,8 +190,14 @@ BEGIN {
 	if (src_count >= 2 && dst_count >= 2 && byte_count >= 2 && dst[2] == client) {
 		download = bytes[2]
 	}
+	if (client == src[2]) {
+		upload = bytes[2] + 0
+		download = bytes[1] + 0
+	}
 
-	add_flow(client, upload, download)
+	if (flows) {
+		printf "%s\t%.0f\t%.0f\t%s\n", client, download, upload, flow_key
+	} else add_flow(client, upload, download)
 }
 
 END {
@@ -193,7 +205,23 @@ END {
 		printf "%s\t%.0f\t%.0f\n", ip, rx[ip] + 0, tx[ip] + 0
 	}
 }
-' | awk '
+'
+
+# AP transmit bytes are client downloads. No second capture process is started.
+if [ "$flow_mode" = 1 ] && command -v iw >/dev/null 2>&1; then
+	for iface in $(iw dev 2>/dev/null | awk '$1 == "Interface" {iface=$2} $1 == "type" && $2 == "AP" {print iface}'); do
+		iw dev "$iface" station dump 2>/dev/null | awk -v iface="$iface" '
+		function emit() {
+			if (mac != "" && have_rx && have_tx)
+				printf "%s\t%.0f\t%.0f\t%s\tstation\n", tolower(mac), tx, rx, iface
+		}
+		$1 == "Station" { emit(); mac=$2; rx=tx=have_rx=have_tx=0 }
+		$1 == "rx" && $2 == "bytes:" { rx=$3; have_rx=1 }
+		$1 == "tx" && $2 == "bytes:" { tx=$3; have_tx=1 }
+		END { emit() }'
+	done
+fi
+} | awk '
 BEGIN {
 	while ((getline line < "/tmp/dhcp.leases") > 0) {
 		n = split(line, f, /[ \t]+/)
@@ -227,10 +255,17 @@ BEGIN {
 	ip = $1
 	rx = $2 + 0
 	tx = $3 + 0
+	key = $4
 	m = mac[tolower(ip)]
+	station = ($5 == "station")
+	if (station) {
+		m = ip
+		ip = ""
+		for (address in mac) if (mac[address] == m) { ip = address; break }
+	}
 	if (!first) printf ","
 	first = 0
-	printf "{\"ip\":\"%s\",\"mac\":\"%s\",\"rx_bytes\":%.0f,\"tx_bytes\":%.0f}", ip, m, rx, tx
+	printf "{\"ip\":\"%s\",\"mac\":\"%s\",\"rx_bytes\":%.0f,\"tx_bytes\":%.0f,\"flow_key\":\"%s\",\"station\":%s}", ip, m, rx, tx, key, (station ? "true" : "false")
 }
 
 END {

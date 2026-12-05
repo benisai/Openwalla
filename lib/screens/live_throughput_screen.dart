@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -18,13 +17,14 @@ class LiveThroughputScreen extends ConsumerStatefulWidget {
       _LiveThroughputScreenState();
 }
 
-class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
+class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen>
+    with WidgetsBindingObserver {
   static const _historyLimit = 36;
   static const _blue = Color(0xFF188CFF);
   static const _orange = Color(0xFFF27C24);
 
   final List<double> _totalHistory = [];
-  final Map<String, LiveDeviceTrafficCounter> _lastCounters = {};
+  final LiveTrafficTracker _tracker = LiveTrafficTracker();
   final Map<String, _LiveDeviceSpeed> _deviceSpeeds = {};
   final Map<String, Client> _clientsByMac = {};
   final Map<String, Client> _clientsByIp = {};
@@ -32,6 +32,10 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
   DateTime? _lastSampleAt;
   bool _paused = false;
   bool _loading = true;
+  bool _sampling = false;
+  bool _foreground = true;
+  String? _routerKey;
+  DateTime? _clientsLoadedAt;
   String? _error;
 
   Duration get _refreshInterval {
@@ -46,23 +50,32 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await _loadClients();
       await _sample();
-      _startTimer();
+      if (mounted) _startTimer();
     });
   }
 
   @override
   void dispose() {
     _refreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    _tracker.reset();
+  }
+
   Future<void> _loadClients() async {
+    final router = ref.read(appStateProvider).selectedRouter;
     final clients = await ref
         .read(appStateProvider)
         .fetchClientsForSelectedRouter();
+    if (!mounted || ref.read(appStateProvider).selectedRouter != router) return;
     _clientsByMac
       ..clear()
       ..addEntries(
@@ -72,6 +85,7 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
               (client) => MapEntry(_normalizeMac(client.macAddress), client),
             ),
       );
+    _clientsLoadedAt = DateTime.now();
     _clientsByIp
       ..clear()
       ..addEntries(
@@ -89,6 +103,8 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
   }
 
   Future<void> _openMonitoringSettings() async {
+    _refreshTimer?.cancel();
+    _tracker.reset();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => const RouterDashboardSettingsScreen(
@@ -105,7 +121,12 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
   }
 
   Future<void> _sample() async {
-    if (!mounted) return;
+    if (!mounted || _sampling || _paused || !_foreground) return;
+    if (ModalRoute.of(context)?.isCurrent == false) {
+      _tracker.reset();
+      return;
+    }
+    _sampling = true;
     setState(() {
       _loading = _lastSampleAt == null;
       _error = null;
@@ -113,45 +134,61 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
 
     try {
       final appState = ref.read(appStateProvider);
+      final router = appState.selectedRouter;
+      final routerKey = '${router?.id}|${router?.fingerprint}';
+      if (_routerKey != routerKey) {
+        _routerKey = routerKey;
+        _tracker.reset();
+        _lastSampleAt = null;
+        _clientsLoadedAt = null;
+        _clientsByMac.clear();
+        _clientsByIp.clear();
+        _deviceSpeeds.clear();
+        _totalHistory.clear();
+      }
+      if (_clientsLoadedAt == null ||
+          DateTime.now().difference(_clientsLoadedAt!).inSeconds >= 30) {
+        await _loadClients();
+      }
+      if (!mounted || appState.selectedRouter != router) return;
       final counters = await appState.fetchLiveDeviceTrafficCounters(
         context: context,
       );
-      if (!mounted) return;
+      if (!mounted ||
+          _paused ||
+          !_foreground ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          '${appState.selectedRouter?.id}|${appState.selectedRouter?.fingerprint}' !=
+              routerKey) {
+        return;
+      }
 
       final now = DateTime.now();
-      final elapsed = _lastSampleAt == null
-          ? _refreshInterval.inSeconds.toDouble()
-          : math.max(
-              1.0,
-              now.difference(_lastSampleAt!).inMilliseconds / 1000.0,
-            );
-
+      final identified = counters.map((counter) {
+        final client = _clientFor(counter);
+        if (counter.mac.isNotEmpty || client == null) return counter;
+        return LiveDeviceTrafficCounter(
+          ip: counter.ip,
+          mac: _normalizeMac(client.macAddress),
+          downloadBytes: counter.downloadBytes,
+          uploadBytes: counter.uploadBytes,
+          flowKey: counter.flowKey,
+          station: counter.station,
+        );
+      }).toList();
       final nextSpeeds = <String, _LiveDeviceSpeed>{};
-      for (final counter in counters) {
+      for (final rate in _tracker.sample(identified, now)) {
+        final counter = rate.counter;
         final key = _counterKey(counter);
-        final previous = _lastCounters[key];
-        final downloadRate = previous == null
-            ? 0.0
-            : math.max(
-                0.0,
-                (counter.downloadBytes - previous.downloadBytes) / elapsed,
-              );
-        final uploadRate = previous == null
-            ? 0.0
-            : math.max(
-                0.0,
-                (counter.uploadBytes - previous.uploadBytes) / elapsed,
-              );
         final client = _clientFor(counter);
         nextSpeeds[key] = _LiveDeviceSpeed(
           ip: counter.ip,
           mac: counter.mac,
           name: _deviceName(counter, client),
           icon: _deviceIcon(client),
-          downloadBytesPerSecond: downloadRate,
-          uploadBytesPerSecond: uploadRate,
+          downloadBytesPerSecond: rate.download,
+          uploadBytesPerSecond: rate.upload,
         );
-        _lastCounters[key] = counter;
       }
 
       final totalRate = nextSpeeds.values.fold<double>(
@@ -171,11 +208,14 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
         _loading = false;
       });
     } catch (e) {
+      _tracker.reset();
       if (!mounted) return;
       setState(() {
         _error = 'Unable to load live device throughput.';
         _loading = false;
       });
+    } finally {
+      _sampling = false;
     }
   }
 
@@ -196,7 +236,7 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
   String _deviceName(LiveDeviceTrafficCounter counter, Client? client) {
     final name = client?.hostname.trim() ?? '';
     if (name.isNotEmpty && name.toLowerCase() != 'unknown') return name;
-    return counter.ip;
+    return counter.ip.isEmpty ? counter.mac : counter.ip;
   }
 
   IconData _deviceIcon(Client? client) {
@@ -268,6 +308,7 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen> {
                 : 'Pause live throughput',
             onPressed: () {
               final resume = _paused;
+              _tracker.reset();
               setState(() => _paused = !_paused);
               if (resume) unawaited(_sample());
             },
