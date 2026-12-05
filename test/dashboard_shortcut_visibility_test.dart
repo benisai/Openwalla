@@ -11,8 +11,8 @@ void main() {
       });
       expect(DashboardPreferences.defaultShortcutOrder.take(3), [
         'network',
-        'dns',
         'wifi',
+        'dns',
       ]);
       expect(restored.shortcutOrder.take(4), [
         'network',
@@ -23,17 +23,67 @@ void main() {
     },
   );
   test(
-    'saved previous default regains original Network and Wi-Fi positions',
+    'default order prioritizes requested shortcuts before remaining items',
     () {
-      final oldDefault = DashboardPreferences.defaultShortcutOrder
-          .where((id) => id != 'network' && id != 'wifi')
-          .toList();
-      final restored = DashboardPreferences.fromJson({
-        'shortcutOrder': oldDefault,
-      });
-      expect(restored.shortcutOrder, DashboardPreferences.defaultShortcutOrder);
+      expect(DashboardPreferences().shortcutOrder, [
+        'network',
+        'wifi',
+        'dns',
+        'routes',
+        'smart_queue',
+        'adblock',
+        'vpn',
+        'quarantine',
+        'parental',
+        'geo_blocking',
+        'services',
+        'scheduler',
+        'ddns',
+        'tor',
+        'tailscale',
+        'multi_wan',
+      ]);
+      expect(
+        DashboardPreferences.fromJson({}).shortcutOrder,
+        DashboardPreferences.defaultShortcutOrder,
+      );
     },
   );
+  const oldDefault = [
+    'network',
+    'dns',
+    'wifi',
+    'routes',
+    'smart_queue',
+    'adblock',
+    'services',
+    'vpn',
+    'parental',
+    'scheduler',
+    'ddns',
+    'tor',
+    'tailscale',
+    'multi_wan',
+    'quarantine',
+    'geo_blocking',
+  ];
+  for (final previous in [
+    oldDefault,
+    oldDefault.where((id) => id != 'network' && id != 'wifi').toList(),
+  ]) {
+    test(
+      'saved default with ${previous.length} shortcuts migrates to the new order',
+      () {
+        final restored = DashboardPreferences.fromJson({
+          'shortcutOrder': previous,
+        });
+        expect(
+          restored.shortcutOrder,
+          DashboardPreferences.defaultShortcutOrder,
+        );
+      },
+    );
+  }
   test('custom ordering is preserved and missing shortcuts are added once', () {
     final restored = DashboardPreferences.fromJson({
       'shortcutOrder': ['vpn', 'dns', 'vpn', 'unknown'],

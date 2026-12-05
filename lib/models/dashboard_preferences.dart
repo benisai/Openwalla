@@ -72,6 +72,25 @@ class DashboardPreferences {
 
   static const defaultShortcutOrder = [
     'network',
+    'wifi',
+    'dns',
+    'routes',
+    'smart_queue',
+    'adblock',
+    'vpn',
+    'quarantine',
+    'parental',
+    'geo_blocking',
+    'services',
+    'scheduler',
+    'ddns',
+    'tor',
+    'tailscale',
+    'multi_wan',
+  ];
+
+  static const _previousDefaultShortcutOrder = [
+    'network',
     'dns',
     'wifi',
     'routes',
@@ -316,11 +335,17 @@ class DashboardPreferences {
         .where((item) => defaultShortcutOrder.contains(item))
         .toSet()
         .toList();
-    final previousDefault = defaultShortcutOrder
-        .where((id) => id != 'network' && id != 'wifi')
-        .toList();
-    if (clean.length == previousDefault.length &&
-        clean.indexed.every((entry) => entry.$2 == previousDefault[entry.$1])) {
+    final previousDefaults = [
+      _previousDefaultShortcutOrder,
+      _previousDefaultShortcutOrder
+          .where((id) => id != 'network' && id != 'wifi')
+          .toList(),
+    ];
+    if (previousDefaults.any(
+      (order) =>
+          clean.length == order.length &&
+          clean.indexed.every((entry) => entry.$2 == order[entry.$1]),
+    )) {
       return [...defaultShortcutOrder];
     }
     return [
