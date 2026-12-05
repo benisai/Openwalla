@@ -40,7 +40,7 @@ void main() {
         expect(unit.format(unit.bytes), '1');
         expect(unit.format(unit.bytes * 23.1), '23.1');
         expect(unit.format(0), '0');
-        expect(double.parse(unit.format(1)), greaterThan(0));
+        expect(unit.format(1), unit == UsageChartUnit.kb ? '0.001' : '0');
         expect(unit.format(unit.bytes * 0.125), '0.125');
         expect(UsageChartUnit.parse(unit.label), unit);
       }
@@ -48,6 +48,17 @@ void main() {
       expect(UsageChartUnit.parse('unknown'), UsageChartUnit.gb);
     },
   );
+
+  test('chart labels have at most three decimals, including tiny buckets', () {
+    for (final unit in UsageChartUnit.values) {
+      expect(unit.format(unit.bytes * 0.00001), '0');
+      expect(unit.format(unit.bytes * 0.0335), '0.034');
+      expect(unit.format(unit.bytes * 0.00869), '0.009');
+      expect(unit.format(unit.bytes * 0.5124), '0.512');
+      expect(unit.format(unit.bytes * 23.1236), '23.124');
+      expect(unit.format(unit.bytes * 1000), '1000');
+    }
+  });
 
   for (final width in [320.0, 430.0]) {
     testWidgets('Usage Settings loads and saves chart units at $width', (

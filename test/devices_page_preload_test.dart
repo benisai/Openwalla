@@ -40,6 +40,49 @@ class _DeviceState extends ChangeNotifier implements AppState {
 }
 
 void main() {
+  for (final width in [320.0, 390.0, 800.0, 1280.0]) {
+    for (final scale in [1.0, 1.5]) {
+      testWidgets(
+        'device status tiles stay square at $width and text scale $scale',
+        (tester) async {
+          tester.view.physicalSize = Size(width, 1000);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final state = _DeviceState([
+            Client(
+              ipAddress: '192.168.1.2',
+              macAddress: 'AA:BB:CC:DD:EE:FF',
+              hostname: 'Phone',
+            ),
+          ]);
+          await tester.pumpWidget(
+            ProviderScope(
+              overrides: [appStateProvider.overrideWith((ref) => state)],
+              child: const MaterialApp(home: ClientsScreen()),
+            ),
+          );
+          await tester.pump();
+          for (final label in ['Online', 'Blocked', 'Offline']) {
+            final tile = find.byKey(ValueKey('device-status-$label'));
+            final size = tester.getSize(tile);
+            expect(size.width, closeTo(size.height, 0.01));
+            expect(size.width, lessThanOrEqualTo(152));
+          }
+          await tester.tap(find.byKey(const ValueKey('device-status-Offline')));
+          await tester.pump();
+          expect(find.text('No Offline Clients'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          state.pending.complete(state.preloaded);
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
+
   for (final empty in [false, true]) {
     testWidgets('preloaded devices (empty=$empty) render while refresh waits', (
       tester,

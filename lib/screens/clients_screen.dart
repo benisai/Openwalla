@@ -294,28 +294,16 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                               ),
                             ),
                             SizedBox(height: LuciSpacing.md),
-                            Row(
-                              children: List.generate(
-                                3,
-                                (index) => Expanded(
-                                  child: Padding(
-                                    padding: EdgeInsets.only(
-                                      right: index == 2 ? 0 : LuciSpacing.md,
-                                    ),
-                                    child: AspectRatio(
-                                      aspectRatio: 1,
-                                      child: LuciSkeleton(
-                                        width: double.infinity,
-                                        height: double.infinity,
-                                        borderRadius: BorderRadius.circular(
-                                          LuciSpacing.sm,
-                                        ),
-                                      ),
-                                    ),
+                            _clientStatsLayout([
+                              for (var index = 0; index < 3; index++)
+                                LuciSkeleton(
+                                  width: double.infinity,
+                                  height: double.infinity,
+                                  borderRadius: BorderRadius.circular(
+                                    LuciSpacing.sm,
                                   ),
                                 ),
-                              ),
-                            ),
+                            ]),
                             SizedBox(height: LuciSpacing.md),
                             Expanded(
                               child: ListView.separated(
@@ -507,47 +495,52 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-      child: Row(
-        children: [
-          Expanded(
-            child: _buildClientStatCard(
-              context,
-              icon: Icons.wifi_rounded,
-              count: onlineCount,
-              label: 'Online',
-              color: const Color(0xFF22C55E),
-              isSelected: currentFilter == ClientFilter.online,
-              onTap: () => onFilterChanged(ClientFilter.online),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _buildClientStatCard(
-              context,
-              icon: Icons.block_rounded,
-              count: blockedCount,
-              label: 'Blocked',
-              color: const Color(0xFFFF4D5A),
-              isSelected: currentFilter == ClientFilter.blocked,
-              onTap: () => onFilterChanged(ClientFilter.blocked),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: _buildClientStatCard(
-              context,
-              icon: Icons.cloud_off_outlined,
-              count: offlineCount,
-              label: 'Offline',
-              color: colorScheme.onSurfaceVariant,
-              isSelected: currentFilter == ClientFilter.offline,
-              onTap: () => onFilterChanged(ClientFilter.offline),
-            ),
-          ),
-        ],
-      ),
+      child: _clientStatsLayout([
+        _buildClientStatCard(
+          context,
+          icon: Icons.wifi_rounded,
+          count: onlineCount,
+          label: 'Online',
+          color: const Color(0xFF22C55E),
+          isSelected: currentFilter == ClientFilter.online,
+          onTap: () => onFilterChanged(ClientFilter.online),
+        ),
+        _buildClientStatCard(
+          context,
+          icon: Icons.block_rounded,
+          count: blockedCount,
+          label: 'Blocked',
+          color: const Color(0xFFFF4D5A),
+          isSelected: currentFilter == ClientFilter.blocked,
+          onTap: () => onFilterChanged(ClientFilter.blocked),
+        ),
+        _buildClientStatCard(
+          context,
+          icon: Icons.cloud_off_outlined,
+          count: offlineCount,
+          label: 'Offline',
+          color: colorScheme.onSurfaceVariant,
+          isSelected: currentFilter == ClientFilter.offline,
+          onTap: () => onFilterChanged(ClientFilter.offline),
+        ),
+      ]),
     );
   }
+
+  Widget _clientStatsLayout(List<Widget> tiles) => Align(
+    alignment: Alignment.center,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 480),
+      child: Row(
+        children: [
+          for (var index = 0; index < tiles.length; index++) ...[
+            if (index > 0) const SizedBox(width: 12),
+            Expanded(child: AspectRatio(aspectRatio: 1, child: tiles[index])),
+          ],
+        ],
+      ),
+    ),
+  );
 
   int _compareClients(Client left, Client right) {
     final result = switch (_deviceSort) {
@@ -954,81 +947,87 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
   }) {
     final colorScheme = Theme.of(context).colorScheme;
 
-    return AspectRatio(
-      aspectRatio: 1.08,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest.withValues(
-                alpha: 0.34,
-              ),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.24),
-                width: 1.0,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.08),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+    return Material(
+      key: ValueKey('device-status-$label'),
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.34),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: colorScheme.outlineVariant.withValues(alpha: 0.24),
+              width: 1.0,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.08),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: LayoutBuilder(
+            builder: (context, constraints) => FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: constraints.maxWidth,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(icon, color: color, size: 22),
-                    if (isSelected)
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: color,
-                          shape: BoxShape.circle,
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Icon(icon, color: color, size: 22),
+                        if (isSelected)
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: color,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        count.toString(),
+                        style: TextStyle(
+                          color: colorScheme.onSurface,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0,
+                          height: 1,
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        color: colorScheme.onSurfaceVariant,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0,
+                        height: 1.05,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    count.toString(),
-                    style: TextStyle(
-                      color: colorScheme.onSurface,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0,
-                      height: 1,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: colorScheme.onSurfaceVariant,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0,
-                    height: 1.05,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+              ),
             ),
           ),
         ),
