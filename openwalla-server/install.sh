@@ -45,19 +45,13 @@ download() {
 	mv "$temporary" "$destination"
 }
 
-mkdir -p "$INSTALL_DIR/app/static" "$INSTALL_DIR/tunnel" \
-	"$INSTALL_DIR/tunnel-data/host-keys"
+mkdir -p "$INSTALL_DIR/app/static"
 
 for file in \
 	Dockerfile \
 	compose.yaml \
 	requirements.txt \
 	.env.example \
-	tunnel/Dockerfile \
-	tunnel/entrypoint.sh \
-	tunnel/install-router.sh \
-	tunnel/Caddyfile.example \
-	tunnel/traefik-dynamic.example.yaml \
 	app/__init__.py \
 	app/auth.py \
 	app/config.py \
@@ -75,12 +69,6 @@ for file in \
 do
 	download "$file"
 done
-
-chmod 0755 "$INSTALL_DIR/tunnel/entrypoint.sh" "$INSTALL_DIR/tunnel/install-router.sh"
-if [ ! -f "$INSTALL_DIR/tunnel-data/authorized_keys" ]; then
-	: >"$INSTALL_DIR/tunnel-data/authorized_keys"
-	chmod 0600 "$INSTALL_DIR/tunnel-data/authorized_keys"
-fi
 
 if [ ! -f "$INSTALL_DIR/.env" ]; then
 	cp "$INSTALL_DIR/.env.example" "$INSTALL_DIR/.env"
@@ -100,4 +88,4 @@ api_port="$(sed -n 's/^OPENWALLA_API_PORT=//p' "$INSTALL_DIR/.env" | tail -n 1)"
 [ -n "$api_port" ] || api_port="2020"
 log "Openwalla Server is running on port $api_port."
 log "Open http://<server-ip>:$api_port to configure Netify, retention, and login settings."
-log "Docker ports, volumes, and the optional tunnel deployment remain in $INSTALL_DIR/.env."
+log "Docker ports and volumes remain in $INSTALL_DIR/.env."

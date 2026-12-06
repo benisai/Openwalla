@@ -62,9 +62,6 @@ const fields = {
     6500,
     "Comma-separated protocol names.",
   ],
-  tunnel_host: ["Gateway host", "text", 1, 253],
-  tunnel_http_port: ["LuCI forward port", "number", 1, 65535],
-  tunnel_ssh_port: ["SSH forward port", "number", 1, 65535],
   ui_username: ["Username", "text", 1, 128],
   ui_password: [
     "New password",
@@ -99,8 +96,6 @@ function settingSection(title, note, content) {
 }
 $("netify-form").innerHTML =
   `<div class="field-grid">${["netify_host", "netify_port", "router_lan_ip", "reconnect_seconds", "excluded_protocols"].map(field).join("")}</div>${save("Save stream settings")}`;
-$("tunnel-form").innerHTML =
-  `<div class="field-grid">${["tunnel_host", "tunnel_http_port", "tunnel_ssh_port"].map(field).join("")}</div>${save("Save gateway settings")}`;
 $("settings-form").innerHTML =
   settingSection(
     "Data retention",
@@ -174,7 +169,6 @@ function navigate(path, push = true) {
     {
       "/": "dashboard",
       "/netify": "netify",
-      "/tunnel": "tunnel",
       "/settings": "settings",
     }[path] || "dashboard";
   if (push && location.pathname !== path) history.pushState({}, "", path);
@@ -211,45 +205,27 @@ function connection(name, target, up, icon) {
   return `<div class="connection"><span class="connection-icon"><i data-lucide="${icon}"></i></span><div class="connection-detail"><div class="connection-name">${esc(name)}</div><div class="connection-target">${esc(target)}</div></div>${badge(up)}</div>`;
 }
 function render() {
-  const { collector: c, tunnel: t, flows: f, security: s } = state.data;
+  const { collector: c, flows: f, security: s } = state.data;
   $("server-dot").className = "status-dot up";
   $("server-label").textContent = "Server online";
   $("collector-value").textContent = c.connected ? "Connected" : "Offline";
   $("collector-value").className =
     `metric-value ${c.connected ? "teal" : "rose"}`;
   $("collector-note").textContent = `${c.host}:${c.port}`;
-  $("tunnel-value").textContent = t.connected ? "Connected" : "Offline";
-  $("tunnel-note").textContent =
-    `${Number(t.luci.available) + Number(t.ssh.available)} of 2 services reachable`;
   $("flow-count").textContent = number(f.flow_count);
   $("device-count").textContent = number(f.device_count);
   $("flow-note").textContent =
     `Last ${f.hours} hours · ${state.data.retention_hours}h retention`;
   $("database-size").textContent = `${bytes(f.database_bytes)} on disk`;
-  const tunnelConnections =
-    connection(
-      "Router web interface",
-      `${t.host}:${t.luci.port}`,
-      t.luci.available,
-      "globe",
-    ) +
-    connection(
-      "Router SSH",
-      `${t.host}:${t.ssh.port}`,
-      t.ssh.available,
-      "terminal",
-    );
   $("connections").innerHTML =
     connection(
       "Netify stream",
       `${c.host}:${c.port}`,
       c.connected,
       "activity",
-    ) + tunnelConnections;
-  $("tunnel-connections").innerHTML = tunnelConnections;
+    );
   for (const [id, up] of [
     ["netify-badge", c.connected],
-    ["tunnel-badge", t.connected],
   ]) {
     $(id).className = `badge ${up ? "up" : "down"}`;
     $(id).textContent = up ? "Connected" : "Offline";

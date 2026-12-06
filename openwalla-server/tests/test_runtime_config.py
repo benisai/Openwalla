@@ -110,6 +110,29 @@ class RuntimeConfigTest(unittest.TestCase):
         )
         self.assertFalse(self.store.path.with_suffix(".tmp").exists())
 
+    def test_legacy_tunnel_options_do_not_break_existing_collector_settings(self):
+        updated = replace(self.settings, netify_host="10.0.4.1", api_token="keep-token")
+        self.store.save(updated)
+        payload = json.loads(self.store.path.read_text())
+        payload["options"].update(
+            tunnel_host="old-gateway", tunnel_http_port=10080, tunnel_ssh_port=10022
+        )
+        self.store.path.write_text(json.dumps(payload))
+        loaded = self.store.load()
+        self.assertEqual(loaded.netify_host, "10.0.4.1")
+        self.assertEqual(loaded.api_token, "keep-token")
+        self.assertNotIn("tunnel_host", public_settings(loaded))
+        self.store.save(loaded)
+        self.assertNotIn("tunnel_host", json.loads(self.store.path.read_text())["options"])
+
+    def test_saved_unknown_options_remain_rejected(self):
+        self.store.save(self.settings)
+        payload = json.loads(self.store.path.read_text())
+        payload["options"]["unexpected"] = True
+        self.store.path.write_text(json.dumps(payload))
+        with self.assertRaises(ValidationError):
+            self.store.load()
+
     def test_invalid_settings_rejected(self):
         for changes in (
             {"netify_port": 0},

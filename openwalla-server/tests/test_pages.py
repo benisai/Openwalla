@@ -29,7 +29,7 @@ class DashboardPagesTest(unittest.TestCase):
         cls.tempdir.cleanup()
 
     def test_html_routes_have_no_generated_response_model(self):
-        for path in ("/", "/login", "/netify", "/tunnel", "/settings"):
+        for path in ("/", "/login", "/netify", "/settings"):
             route = next(route for route in self.main.app.routes if route.path == path)
             self.assertIsNone(route.response_model)
 
@@ -37,7 +37,7 @@ class DashboardPagesTest(unittest.TestCase):
         client = TestClient(self.main.app)
         with patch.object(self.main, "authentication") as auth:
             auth.enabled = False
-            for path in ("/", "/netify", "/tunnel", "/settings"):
+            for path in ("/", "/netify", "/settings"):
                 response = client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn("Openwalla", response.text)
@@ -74,6 +74,20 @@ class DashboardPagesTest(unittest.TestCase):
             self.assertEqual(
                 client.put("/api/v1/settings", json=payload).status_code, 401
             )
+
+    def test_retired_tunnel_routes_and_status_are_absent(self):
+        client = TestClient(self.main.app)
+        with patch.object(self.main, "authentication") as auth:
+            auth.enabled = False
+            self.assertEqual(client.get("/tunnel").status_code, 404)
+            self.assertEqual(client.get("/api/v1/tunnel/status").status_code, 404)
+            dashboard = client.get("/api/v1/dashboard")
+            self.assertEqual(dashboard.status_code, 200)
+            self.assertNotIn("tunnel", dashboard.json())
+            self.assertIn("flows", dashboard.json())
+            self.assertNotIn('data-view="tunnel"', client.get("/").text)
+            self.assertEqual(client.get("/api/v1/flows").status_code, 200)
+            self.assertEqual(client.get("/api/v1/flows/count").status_code, 200)
 
     def test_dashboard_and_login_without_authentication(self):
         request = Request({"type": "http", "headers": []})

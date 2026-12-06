@@ -147,25 +147,18 @@ void main() {
     expect(DashboardPreferences.fromJson({}).shortcutPanelVisibleCount, 6);
   });
 
-  test('Tunnel is hidden by default and in older saved preferences', () {
-    expect(DashboardPreferences().showTunnelPage, isFalse);
-    expect(DashboardPreferences.fromJson({}).showTunnelPage, isFalse);
-    expect(
-      DashboardPreferences.fromJson({'showFlowsCard': true}).showTunnelPage,
-      isFalse,
-    );
-  });
-
-  test('Tunnel visibility persists without changing flow visibility', () {
-    final original = DashboardPreferences(showFlowsCard: true);
-    final shown = original.copyWith(showTunnelPage: true);
-    final restored = DashboardPreferences.fromJson(shown.toJson());
-    expect(restored.showTunnelPage, isTrue);
-    expect(restored.showFlowsCard, isTrue);
-    expect(restored.copyWith(showStatisticsTab: true).showTunnelPage, isTrue);
-    expect(restored.copyWith(showTunnelPage: false).showTunnelPage, isFalse);
-    expect(original.showTunnelPage, isFalse);
-  });
+  test(
+    'retired Tunnel preference is ignored without losing other settings',
+    () {
+      final restored = DashboardPreferences.fromJson({
+        'showTunnelPage': true,
+        'showFlowsCard': true,
+      });
+      expect(restored.showFlowsCard, isTrue);
+      expect(restored.toJson().containsKey('showTunnelPage'), isFalse);
+      expect(restored.copyWith(showStatisticsTab: true).showFlowsCard, isTrue);
+    },
+  );
 
   test('shortcut visibility helper hides install-dependent shortcuts', () {
     var preferences = DashboardPreferences();

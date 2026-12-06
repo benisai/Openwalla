@@ -36,14 +36,13 @@ Under **Settings > App API access**, set a token to require `Authorization: Bear
 
 - **Dashboard**: connection health, flow totals, observed devices, top applications, and login protection status. Refreshes every 10 seconds while the browser tab is visible.
 - **Netify**: live stream counters and errors, router address and stream port, reconnect interval, excluded protocols, and a searchable, paginated flow explorer.
-- **Tunnel**: LuCI and SSH forward reachability, with editable gateway monitoring host and ports. Monitoring does not deploy or reconfigure the SSH gateway itself.
 - **Settings**: flow retention, dashboard username/password, session lifetime, IP-ban policy, API token, and currently banned addresses.
 
 Runtime settings are validated and atomically saved to `/data/openwalla-settings.json` with owner-only permissions. Passwords are stored as scrypt hashes; tokens and password hashes are never returned by the settings API. Blank password/token fields retain the existing values. Changing dashboard credentials invalidates existing sessions. Bans remain intact when settings change.
 
 Saved settings take precedence over `.env` after the first save and survive container recreation in the `openwalla-data` volume. Do not use `docker compose down -v` unless you intend to delete both settings and collected data.
 
-Docker still controls published host ports, mounted volumes, trusted-proxy/HTTPS-cookie behavior, and the optional tunnel container profile. Changes to those deployment options require updating `.env`/Compose and recreating the affected service. The web UI does not mount the Docker socket or obtain host-level container control.
+Docker still controls published host ports, mounted volumes and trusted-proxy/HTTPS-cookie behavior. Changes to those deployment options require updating `.env`/Compose and recreating the affected service. The web UI does not mount the Docker socket or obtain host-level container control.
 
 ### Update an existing standalone installation
 
@@ -84,19 +83,12 @@ The variables below provide bootstrap defaults and deployment settings. Use the 
 | `OPENWALLA_AUTH_SECURE_COOKIE` | `false` | Send the session cookie over HTTPS only |
 | `OPENWALLA_DOCKER_NETWORK` | `openwalla` | Docker network created for Openwalla services and optional proxies |
 | `OPENWALLA_DATA_VOLUME` | `openwalla-data` | Docker volume storing the SQLite database and authentication bans |
-| `OPENWALLA_TUNNEL_GATEWAY_BIND` | `0.0.0.0` | Host address accepting the router's outbound SSH tunnel |
-| `OPENWALLA_TUNNEL_SSH_PORT` | `2222` | Public SSH gateway port used by the router |
-| `OPENWALLA_TUNNEL_HTTP_BIND` | `127.0.0.1` | Host address exposing tunneled LuCI |
-| `OPENWALLA_TUNNEL_HTTP_PORT` | `10080` | Host and container port for tunneled LuCI |
-| `OPENWALLA_TUNNEL_REMOTE_SSH_BIND` | `127.0.0.1` | Host address exposing tunneled router SSH |
-| `OPENWALLA_TUNNEL_REMOTE_SSH_PORT` | `10022` | Host and container port for tunneled router SSH |
 
 ## API
 
 - `GET /api/v1/health`
 - `GET /api/v1/status`
 - `GET /api/v1/dashboard?hours=24`
-- `GET /api/v1/tunnel/status`
 - `GET /api/v1/settings` (secrets redacted)
 - `PUT /api/v1/settings` (validated runtime configuration)
 - `GET /api/v1/flows?limit=250&offset=0&hours=24`
@@ -129,120 +121,37 @@ When Traefik is the only path to Openwalla Server, set `OPENWALLA_AUTH_TRUST_PRO
 
 `OPENWALLA_API_TOKEN` remains separate from dashboard authentication and should be retained for the Openwalla phone app and other API clients.
 
-## Optional reverse tunnel
+## Remote Access With WireGuard
 
-Openwalla Server includes an optional SSH gateway for reaching a router behind NAT without opening an inbound router firewall port. The router initiates a key-authenticated outbound SSH connection to the server. LuCI is forwarded to port `10080` and router SSH to port `10022`.
+The app connects directly to the router's reachable address, including through
+WireGuard. Configure WireGuard first, then use the reachable router IP or hostname
+in the normal app login. The optional external Netify collector remains separate
+and can also use a reachable router address over WireGuard.
 
-Both forwarded services bind to `127.0.0.1` on the Docker host by default. This works directly with a host-installed Caddy, Traefik, nginx, or another proxy without exposing LuCI or router SSH publicly. The router-facing gateway listens on port `2222` on all host interfaces so the remote router can establish its outbound connection.
+### Retiring An Existing Reverse Tunnel
 
-The first implementation supports one router per Openwalla Server instance.
+Reverse SSH tunnel deployment and monitoring have been removed. Updating the app
+or collector does not automatically stop services already installed elsewhere.
 
-### 1. Prepare the router
-
-Download the router installer and run it with the public VPS hostname or IP:
-
-```sh
-wget -qO /tmp/install-openwalla-tunnel.sh https://raw.githubusercontent.com/benisai/Openwalla/main/openwalla-server/tunnel/install-router.sh
-chmod +x /tmp/install-openwalla-tunnel.sh
-OPENWALLA_TUNNEL_HOST=vps.example.com /tmp/install-openwalla-tunnel.sh
-```
-
-The installer creates a dedicated key and prints its public key. It does not copy the private key off the router.
-
-### 2. Authorize the router
-
-Paste the printed public-key line into:
-
-```text
-openwalla-server/tunnel-data/authorized_keys
-```
-
-Start the optional gateway:
+First verify direct access over WireGuard or LAN. Then, on the router:
 
 ```sh
-docker compose --profile tunnel up -d --build
+/etc/init.d/openwalla-tunnel stop
+/etc/init.d/openwalla-tunnel disable
 ```
 
-Restart the router connection:
+On the Docker host, stop and remove only the retired gateway container:
 
 ```sh
-/etc/init.d/openwalla-tunnel restart
+docker stop openwalla-tunnel
+docker rm openwalla-tunnel
 ```
 
-The OpenWrt `procd` service reconnects automatically after a network interruption or VPS restart.
+Do not remove `openwalla-server`, the `openwalla-data` volume, or shared SSH
+packages. Keep the old tunnel keys and configuration until direct access is
+verified. Remove any dedicated public proxy routes or firewall openings for the
+retired gateway separately, without changing unrelated services.
 
-### 3. Open LuCI directly or through a proxy
-
-From the Docker host, tunneled LuCI is available at:
-
-```text
-http://127.0.0.1:10080
-```
-
-Tunneled router SSH is available with:
-
-```sh
-ssh -p 10022 root@127.0.0.1
-```
-
-To access LuCI directly from another trusted machine without a reverse proxy, set a LAN address in `.env`, then recreate the tunnel service:
-
-```env
-OPENWALLA_TUNNEL_HTTP_BIND=192.168.1.10
-```
-
-Avoid `0.0.0.0` unless a host firewall restricts access. Publishing tunneled LuCI directly to the internet is not recommended.
-
-### Caddy on the Docker host
-
-Use `tunnel/Caddyfile.example`, or add:
-
-```caddyfile
-router.example.com {
-    reverse_proxy 127.0.0.1:10080
-}
-```
-
-### Containerized reverse proxies
-
-Compose creates a regular Docker network named `openwalla`; it does not require an existing proxy network. Connect the proxy container to that network and route to:
-
-```text
-http://openwalla-tunnel:10080
-```
-
-For example:
-
-```sh
-docker network connect openwalla caddy
-```
-
-Replace `caddy` with the actual proxy container name. For a persistent Compose configuration, add the network to the proxy's Compose file:
-
-```yaml
-services:
-  caddy:
-    networks:
-      - default
-      - openwalla
-
-networks:
-  openwalla:
-    external: true
-    name: openwalla
-```
-
-Set `OPENWALLA_DOCKER_NETWORK` if you want Openwalla to create the network under a different name, and use that same name in the proxy configuration.
-
-### Traefik file provider
-
-Copy `tunnel/traefik-dynamic.example.yaml` into the Traefik file-provider directory, change `router.example.com`, and configure the desired certificate resolver or TLS options. Connect the Traefik container to the `openwalla` Docker network first.
-
-Protect the router hostname with reverse-proxy authentication or an IP allowlist. The SSH gateway authenticates the router connection, but the LuCI endpoint still needs normal access controls at the proxy.
-
-Useful checks:
-
-```sh
-docker compose logs -f openwalla-tunnel
-logread -e openwalla-tunnel
-```
+Saved collector settings and app API credentials are preserved. Legacy tunnel
+monitor fields in the collector's saved settings are ignored on load and omitted
+on the next save.

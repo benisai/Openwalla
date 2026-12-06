@@ -23,9 +23,6 @@ class RuntimeOptions(BaseModel):
     retention_hours: int = Field(ge=1, le=8760)
     excluded_protocols: list[str] = Field(max_length=100)
     reconnect_seconds: int = Field(ge=1, le=300)
-    tunnel_host: str = Field(min_length=1, max_length=253)
-    tunnel_http_port: int = Field(ge=1, le=65535)
-    tunnel_ssh_port: int = Field(ge=1, le=65535)
     ui_username: str = Field(
         min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.@-]+$"
     )
@@ -40,7 +37,7 @@ class RuntimeOptions(BaseModel):
     )
     clear_api_token: bool = Field(default=False, exclude=True)
 
-    @field_validator("netify_host", "router_lan_ip", "tunnel_host")
+    @field_validator("netify_host", "router_lan_ip")
     @classmethod
     def validate_host(cls, value: str) -> str:
         if not value:
@@ -84,7 +81,12 @@ class RuntimeConfig:
         if not self.path.exists():
             return self.defaults
         payload = json.loads(self.path.read_text(encoding="utf-8"))
-        options = RuntimeOptions.model_validate(payload["options"])
+        # Ignore only retired tunnel fields in existing volume-backed settings.
+        # Keep strict validation for every other unknown or malformed option.
+        options = RuntimeOptions.model_validate({
+            key: value for key, value in payload["options"].items()
+            if key not in {"tunnel_host", "tunnel_http_port", "tunnel_ssh_port"}
+        })
         values = options.model_dump(exclude={"login_enabled"})
         values["excluded_protocols"] = frozenset(options.excluded_protocols)
         values.update(payload["credentials"])

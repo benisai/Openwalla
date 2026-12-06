@@ -22,32 +22,8 @@ services:
       OPENWALLA_AUTH_TRUST_PROXY: "${OPENWALLA_AUTH_TRUST_PROXY:-false}"
       OPENWALLA_AUTH_SECURE_COOKIE: "${OPENWALLA_AUTH_SECURE_COOKIE:-false}"
       OPENWALLA_AUTH_BAN_PATH: "/data/openwalla-auth-bans.json"
-      OPENWALLA_TUNNEL_STATUS_HOST: "${OPENWALLA_TUNNEL_STATUS_HOST:-openwalla-tunnel}"
-      OPENWALLA_TUNNEL_HTTP_PORT: "${OPENWALLA_TUNNEL_HTTP_PORT:-10080}"
-      OPENWALLA_TUNNEL_REMOTE_SSH_PORT: "${OPENWALLA_TUNNEL_REMOTE_SSH_PORT:-10022}"
     volumes:
       - openwalla-data:/data
-    networks:
-      - openwalla
-
-  openwalla-tunnel:
-    profiles: ["tunnel"]
-    build:
-      context: .
-      dockerfile: tunnel/Dockerfile
-    container_name: openwalla-tunnel
-    restart: unless-stopped
-    ports:
-      - "${OPENWALLA_TUNNEL_GATEWAY_BIND:-0.0.0.0}:${OPENWALLA_TUNNEL_SSH_PORT:-2222}:22"
-      - "${OPENWALLA_TUNNEL_HTTP_BIND:-127.0.0.1}:${OPENWALLA_TUNNEL_HTTP_PORT:-10080}:${OPENWALLA_TUNNEL_HTTP_PORT:-10080}"
-      - "${OPENWALLA_TUNNEL_REMOTE_SSH_BIND:-127.0.0.1}:${OPENWALLA_TUNNEL_REMOTE_SSH_PORT:-10022}:${OPENWALLA_TUNNEL_REMOTE_SSH_PORT:-10022}"
-    environment:
-      OPENWALLA_TUNNEL_USER: "${OPENWALLA_TUNNEL_USER:-openwalla}"
-      OPENWALLA_TUNNEL_HTTP_PORT: "${OPENWALLA_TUNNEL_HTTP_PORT:-10080}"
-      OPENWALLA_TUNNEL_REMOTE_SSH_PORT: "${OPENWALLA_TUNNEL_REMOTE_SSH_PORT:-10022}"
-    volumes:
-      - ./tunnel-data/authorized_keys:/config/authorized_keys:ro
-      - ./tunnel-data/host-keys:/etc/ssh/keys
     networks:
       - openwalla
 

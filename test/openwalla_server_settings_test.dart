@@ -1,43 +1,39 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openwalla/services/openwalla_server_settings.dart';
-import 'package:openwalla/services/tunnel_monitor_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
-  test(
-    'Tunnel writes are visible to flows and flow writes to Tunnel',
-    () async {
-      final tunnel = TunnelMonitorService();
-      final flows = OpenwallaServerSettingsStore();
-      await tunnel.save(
-        'router-a',
-        const TunnelMonitorSettings(
-          serverUrl: 'http://server:2020/',
-          apiToken: 'first-token',
-        ),
-      );
-      final shared = await flows.load(
-        'router-a',
-        legacyServerUrl: 'http://old:2020',
-      );
-      expect(shared.serverUrl, 'http://server:2020');
-      expect(shared.apiToken, 'first-token');
-      await flows.save(
-        'router-a',
-        const OpenwallaServerSettings(
-          serverUrl: 'https://new-server',
-          apiToken: 'second-token',
-        ),
-      );
-      final updated = await tunnel.load('router-a');
-      expect(updated.serverUrl, 'https://new-server');
-      expect(updated.apiToken, 'second-token');
-      expect((await tunnel.load('router-b')).serverUrl, isEmpty);
-    },
-  );
+  test('flow server settings persist and remain isolated per router', () async {
+    final store = OpenwallaServerSettingsStore();
+    final flows = OpenwallaServerSettingsStore();
+    await store.save(
+      'router-a',
+      const OpenwallaServerSettings(
+        serverUrl: 'http://server:2020/',
+        apiToken: 'first-token',
+      ),
+    );
+    final shared = await flows.load(
+      'router-a',
+      legacyServerUrl: 'http://old:2020',
+    );
+    expect(shared.serverUrl, 'http://server:2020');
+    expect(shared.apiToken, 'first-token');
+    await flows.save(
+      'router-a',
+      const OpenwallaServerSettings(
+        serverUrl: 'https://new-server',
+        apiToken: 'second-token',
+      ),
+    );
+    final updated = await store.load('router-a');
+    expect(updated.serverUrl, 'https://new-server');
+    expect(updated.apiToken, 'second-token');
+    expect((await store.load('router-b')).serverUrl, isEmpty);
+  });
 
   test('migrates existing flow URL and secure token together', () async {
     FlutterSecureStorage.setMockInitialValues({
@@ -51,7 +47,7 @@ void main() {
     expect(migrated.apiToken, 'old-token');
     expect(migrated.serverUrl, 'http://existing-server:2020');
     expect(
-      (await TunnelMonitorService().load('router-a')).serverUrl,
+      (await OpenwallaServerSettingsStore().load('router-a')).serverUrl,
       migrated.serverUrl,
     );
   });
@@ -95,9 +91,9 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({
       'collectorMode:router-a': 'local',
     });
-    await TunnelMonitorService().save(
+    await OpenwallaServerSettingsStore().save(
       'router-a',
-      const TunnelMonitorSettings(
+      const OpenwallaServerSettings(
         serverUrl: 'http://server:2020',
         apiToken: 'token',
       ),
@@ -110,7 +106,7 @@ void main() {
     });
   });
 
-  test('flow endpoint uses the same base path validation as Tunnel', () {
+  test('flow endpoint retains base path validation', () {
     const settings = OpenwallaServerSettings(
       serverUrl: 'https://server/openwalla/',
     );
@@ -119,8 +115,37 @@ void main() {
       'https://server/openwalla/api/v1/flows',
     );
     expect(
-      settings.statusUri.toString(),
-      'https://server/openwalla/api/v1/tunnel/status',
+      settings.endpoint('/api/v1/health').toString(),
+      'https://server/openwalla/api/v1/health',
     );
   });
+
+  test(
+    'invalid server URLs remain rejected without overwriting credentials',
+    () async {
+      final store = OpenwallaServerSettingsStore();
+      await store.save(
+        'router-a',
+        const OpenwallaServerSettings(
+          serverUrl: 'https://server',
+          apiToken: 'keep-token',
+        ),
+      );
+      for (final url in [
+        'server:2020',
+        'ftp://server',
+        'https://user:password@server',
+        'https://server?token=secret',
+        'https://server/#fragment',
+      ]) {
+        await expectLater(
+          store.save('router-a', OpenwallaServerSettings(serverUrl: url)),
+          throwsFormatException,
+        );
+      }
+      final settings = await store.load('router-a');
+      expect(settings.serverUrl, 'https://server');
+      expect(settings.apiToken, 'keep-token');
+    },
+  );
 }

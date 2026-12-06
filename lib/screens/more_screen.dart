@@ -8,8 +8,6 @@ import 'package:openwalla/screens/login_screen.dart';
 import 'package:openwalla/screens/manage_device_screen.dart';
 import 'package:openwalla/screens/reboot_countdown_screen.dart';
 import 'package:openwalla/screens/settings_screen.dart';
-import 'package:openwalla/screens/tunnel_settings_screen.dart';
-import 'package:openwalla/services/tunnel_monitor_service.dart';
 import 'package:openwalla/widgets/luci_app_bar.dart';
 import 'package:openwalla/widgets/luci_toast.dart';
 import 'package:openwalla/design/luci_design_system.dart';
@@ -157,11 +155,6 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final showTunnel = ref.watch(
-      appStateProvider.select(
-        (state) => state.dashboardPreferences.showTunnelPage,
-      ),
-    );
     return Scaffold(
       appBar: const LuciAppBar(title: 'More'),
       body: SingleChildScrollView(
@@ -222,34 +215,6 @@ class _MoreScreenState extends ConsumerState<MoreScreen> {
                     );
                   },
                 ),
-                if (showTunnel)
-                  _buildMoreTile(
-                    context,
-                    icon: Icons.lan_outlined,
-                    iconColor: Theme.of(context).colorScheme.primary,
-                    title: 'Tunnel',
-                    subtitle: 'Connect to and monitor Openwalla Server',
-                    onTap: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => TunnelSettingsScreen(
-                            routerId:
-                                ref.read(appStateProvider).selectedRouter?.id ??
-                                'app',
-                            loadInitialSettings: () async {
-                              final settings = await ref
-                                  .read(appStateProvider)
-                                  .fetchFlowStatsSettings();
-                              return TunnelMonitorSettings(
-                                serverUrl: settings.serverUrl,
-                                apiToken: settings.apiToken,
-                              );
-                            },
-                          ),
-                        ),
-                      );
-                    },
-                  ),
                 _buildMoreTile(
                   context,
                   icon: Icons.info_outline_rounded,

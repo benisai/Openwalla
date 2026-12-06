@@ -8,8 +8,6 @@ class OpenwallaServerSettings {
 
   const OpenwallaServerSettings({this.serverUrl = '', this.apiToken = ''});
 
-  Uri get statusUri => endpoint('/api/v1/tunnel/status');
-
   Uri endpoint(String path) {
     final base = Uri.tryParse(serverUrl.trim());
     if (base == null ||
@@ -67,7 +65,9 @@ class OpenwallaServerSettingsStore {
   }
 
   Future<void> save(String routerId, OpenwallaServerSettings settings) async {
-    if (settings.serverUrl.trim().isNotEmpty) settings.statusUri;
+    if (settings.serverUrl.trim().isNotEmpty) {
+      settings.endpoint('/api/v1/flows');
+    }
     await _storage.writeValue(
       _key(routerId),
       jsonEncode({

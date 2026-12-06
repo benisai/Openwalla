@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import hmac
-import socket
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -62,34 +61,8 @@ app = FastAPI(title="Openwalla Server", version="1.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIRECTORY), name="static")
 
 
-def _port_reachable(host: str, port: int) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=0.4):
-            return True
-    except (OSError, TimeoutError):
-        return False
-
-
-def _tunnel_status() -> dict[str, object]:
-    luci_available = _port_reachable(settings.tunnel_host, settings.tunnel_http_port)
-    ssh_available = _port_reachable(settings.tunnel_host, settings.tunnel_ssh_port)
-    return {
-        "connected": luci_available or ssh_available,
-        "host": settings.tunnel_host,
-        "luci": {
-            "available": luci_available,
-            "port": settings.tunnel_http_port,
-        },
-        "ssh": {
-            "available": ssh_available,
-            "port": settings.tunnel_ssh_port,
-        },
-    }
-
-
 @app.get("/", include_in_schema=False, response_model=None)
 @app.get("/netify", include_in_schema=False, response_model=None)
-@app.get("/tunnel", include_in_schema=False, response_model=None)
 @app.get("/settings", include_in_schema=False, response_model=None)
 def dashboard_page(request: Request) -> FileResponse | RedirectResponse:
     if authentication.enabled and not authentication.valid_session(
@@ -194,11 +167,6 @@ def status() -> dict[str, object]:
     }
 
 
-@app.get("/api/v1/tunnel/status", dependencies=[Depends(authorize)])
-def tunnel_status() -> dict[str, object]:
-    return _tunnel_status()
-
-
 @app.get("/api/v1/dashboard", dependencies=[Depends(authorize)])
 def dashboard(hours: Annotated[int, Query(ge=1, le=168)] = 24) -> dict[str, object]:
     state = collector.status
@@ -213,7 +181,6 @@ def dashboard(hours: Annotated[int, Query(ge=1, le=168)] = 24) -> dict[str, obje
             "last_event_at": state.last_event_at,
             "last_error": state.last_error,
         },
-        "tunnel": _tunnel_status(),
         "flows": database.dashboard_summary(hours),
         "retention_hours": settings.retention_hours,
         "security": authentication.status(),

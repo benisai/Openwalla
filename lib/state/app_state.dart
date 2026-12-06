@@ -3684,7 +3684,7 @@ class AppState extends ChangeNotifier {
     );
     if (settings.collectorMode == NetifyCollectorMode.external ||
         serverUrl.isNotEmpty) {
-      connection.statusUri;
+      connection.endpoint('/api/v1/flows');
     }
     final saveOutput = await runRouterSetupCommand(
       _flowStatsSettingsCommand(
@@ -3737,7 +3737,7 @@ class AppState extends ChangeNotifier {
     );
     if (settings.collectorMode == NetifyCollectorMode.external ||
         serverUrl.isNotEmpty) {
-      connection.statusUri;
+      connection.endpoint('/api/v1/flows');
     }
 
     final command =

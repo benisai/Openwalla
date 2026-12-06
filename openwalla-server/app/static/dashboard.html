@@ -22,9 +22,6 @@
         <a href="/netify" data-page="netify"
           ><i data-lucide="activity"></i>Netify</a
         >
-        <a href="/tunnel" data-page="tunnel"
-          ><i data-lucide="network"></i>Tunnel</a
-        >
         <a href="/settings" data-page="settings"
           ><i data-lucide="settings-2"></i>Settings</a
         >
@@ -86,14 +83,6 @@
               <div id="collector-note" class="metric-note">
                 Waiting for stream
               </div>
-            </article>
-            <article class="metric">
-              <div class="metric-label">
-                <span>Reverse tunnel</span
-                ><i data-lucide="network" class="violet"></i>
-              </div>
-              <div id="tunnel-value" class="metric-value">Checking</div>
-              <div id="tunnel-note" class="metric-note">LuCI &amp; SSH</div>
             </article>
             <article class="metric">
               <div class="metric-label">
@@ -213,38 +202,6 @@
               </div>
             </div>
           </section>
-        </section>
-        <section data-view="tunnel" hidden>
-          <div class="page-heading">
-            <div>
-              <div class="eyebrow">REMOTE ACCESS</div>
-              <h1>Tunnel</h1>
-              <p class="muted">
-                Router services through the reverse SSH gateway.
-              </p>
-            </div>
-            <span id="tunnel-badge" class="badge">Checking</span>
-          </div>
-          <section class="section">
-            <div class="section-heading">
-              <h2>Forwarded services</h2>
-              <span class="muted small">TCP reachability</span>
-            </div>
-            <div id="tunnel-connections"></div>
-          </section>
-          <section class="section">
-            <div class="section-heading"><h2>Gateway monitoring</h2></div>
-            <form class="settings-form" id="tunnel-form"></form>
-          </section>
-          <div class="notice neutral">
-            <i data-lucide="info"></i>
-            <div>
-              Gateway monitoring does not create a tunnel. The optional SSH
-              gateway container and router SSH client must be deployed
-              separately. Published ports and authorized keys remain deployment
-              settings.
-            </div>
-          </div>
         </section>
         <section data-view="settings" hidden>
           <div class="page-heading">

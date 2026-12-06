@@ -10,7 +10,6 @@ class DashboardPreferences {
   final bool showNetworkPerformanceCard;
   final bool showNetworkPanel;
   final bool showFlowsCard;
-  final bool showTunnelPage;
   final bool showStatisticsTab;
   // Shared visibility for the Wi-Fi shortcut and Wi-Fi in the Network panel.
   final bool showWifiShortcut;
@@ -44,7 +43,6 @@ class DashboardPreferences {
     this.showNetworkPerformanceCard = false,
     this.showNetworkPanel = true,
     this.showFlowsCard = false,
-    this.showTunnelPage = false,
     this.showStatisticsTab = false,
     this.showWifiShortcut = true,
     this.showSmartQueueShortcut = true,
@@ -118,7 +116,6 @@ class DashboardPreferences {
     bool? showNetworkPerformanceCard,
     bool? showNetworkPanel,
     bool? showFlowsCard,
-    bool? showTunnelPage,
     bool? showStatisticsTab,
     bool? showWifiShortcut,
     bool? showSmartQueueShortcut,
@@ -159,7 +156,6 @@ class DashboardPreferences {
           showNetworkPerformanceCard ?? this.showNetworkPerformanceCard,
       showNetworkPanel: showNetworkPanel ?? this.showNetworkPanel,
       showFlowsCard: showFlowsCard ?? this.showFlowsCard,
-      showTunnelPage: showTunnelPage ?? this.showTunnelPage,
       showStatisticsTab: showStatisticsTab ?? this.showStatisticsTab,
       showWifiShortcut: showWifiShortcut ?? this.showWifiShortcut,
       showSmartQueueShortcut:
@@ -228,7 +224,6 @@ class DashboardPreferences {
     'showNetworkPerformanceCard': showNetworkPerformanceCard,
     'showNetworkPanel': showNetworkPanel,
     'showFlowsCard': showFlowsCard,
-    'showTunnelPage': showTunnelPage,
     'showStatisticsTab': showStatisticsTab,
     'showWifiShortcut': showWifiShortcut,
     'showSmartQueueShortcut': showSmartQueueShortcut,
@@ -269,7 +264,6 @@ class DashboardPreferences {
       showNetworkPerformanceCard: json['showNetworkPerformanceCard'] ?? false,
       showNetworkPanel: json['showNetworkPanel'] ?? true,
       showFlowsCard: json['showFlowsCard'] ?? false,
-      showTunnelPage: json['showTunnelPage'] == true,
       showStatisticsTab: json['showStatisticsTab'] ?? false,
       showWifiShortcut: json['showWifiShortcut'] ?? true,
       showSmartQueueShortcut: json['showSmartQueueShortcut'] ?? true,
