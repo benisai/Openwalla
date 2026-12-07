@@ -9,6 +9,7 @@ import 'package:openwalla/screens/settings_screen.dart';
 import 'package:openwalla/screens/splash_screen.dart';
 import 'package:openwalla/screens/welcome_setup_screen.dart';
 import 'package:openwalla/widgets/router_acl_prompt_host.dart';
+import 'package:openwalla/utils/visible_screen_polling.dart';
 
 void main() {
   runApp(ProviderScope(child: const LuCIApp()));
@@ -130,6 +131,7 @@ class LuCIApp extends ConsumerWidget {
     final appState = ref.watch(appStateProvider);
     return MaterialApp(
       navigatorKey: rootNavigatorKey,
+      navigatorObservers: [livePollingRouteObserver],
       title: 'Openwalla',
       theme: _buildOpenwallaTheme(Brightness.light, appState.themeAccent),
       darkTheme: _buildOpenwallaTheme(Brightness.dark, appState.themeAccent),

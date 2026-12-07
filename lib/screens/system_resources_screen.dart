@@ -10,6 +10,7 @@ import 'package:openwalla/screens/memory_processes_screen.dart';
 import 'package:openwalla/screens/system_logs_screen.dart';
 import 'package:openwalla/state/app_state.dart';
 import 'package:openwalla/widgets/luci_app_bar.dart';
+import 'package:openwalla/utils/visible_screen_polling.dart';
 
 class SystemResourcesScreen extends ConsumerStatefulWidget {
   const SystemResourcesScreen({super.key});
@@ -19,7 +20,8 @@ class SystemResourcesScreen extends ConsumerStatefulWidget {
       _SystemResourcesScreenState();
 }
 
-class _SystemResourcesScreenState extends ConsumerState<SystemResourcesScreen> {
+class _SystemResourcesScreenState extends ConsumerState<SystemResourcesScreen>
+    with VisibleScreenPolling<SystemResourcesScreen> {
   static const _historyLimit = 36;
   static const _seedSampleCount = 18;
 
@@ -28,15 +30,19 @@ class _SystemResourcesScreenState extends ConsumerState<SystemResourcesScreen> {
   final List<double> _cpuHistory = [];
   final List<double> _memoryHistory = [];
   Timer? _refreshTimer;
+  bool _refreshInFlight = false;
+  bool _storageInFlight = false;
+  int _refreshEpoch = 0;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      _appendCurrentSample();
-      await _loadStorage();
+  void onPollingVisibilityChanged(bool visible) {
+    _refreshEpoch++;
+    _refreshTimer?.cancel();
+    if (visible) {
+      unawaited(_refreshResources());
+      if (_isLoadingStorage) unawaited(_loadStorage());
       _startRefreshTimer();
-    });
+    }
   }
 
   @override
@@ -47,18 +53,27 @@ class _SystemResourcesScreenState extends ConsumerState<SystemResourcesScreen> {
 
   void _startRefreshTimer() {
     _refreshTimer?.cancel();
+    if (!isPollingVisible) return;
     final refreshSeconds = ref
         .read(appStateProvider)
         .dashboardPreferences
         .systemResourcesRefreshSeconds;
-    _refreshTimer = Timer.periodic(Duration(seconds: refreshSeconds), (
-      _,
-    ) async {
-      if (!mounted) return;
-      await ref.read(appStateProvider).fetchDashboardData();
-      if (!mounted) return;
-      setState(_appendCurrentSample);
+    _refreshTimer = Timer.periodic(Duration(seconds: refreshSeconds), (_) {
+      unawaited(_refreshResources());
     });
+  }
+
+  Future<void> _refreshResources() async {
+    if (!mounted || !isPollingVisible || _refreshInFlight) return;
+    _refreshInFlight = true;
+    final epoch = _refreshEpoch;
+    try {
+      await ref.read(appStateProvider).fetchDashboardData();
+      if (!mounted || !isPollingVisible || epoch != _refreshEpoch) return;
+      setState(_appendCurrentSample);
+    } finally {
+      _refreshInFlight = false;
+    }
   }
 
   Future<void> _openSettings() async {
@@ -115,16 +130,21 @@ class _SystemResourcesScreenState extends ConsumerState<SystemResourcesScreen> {
   }
 
   Future<void> _loadStorage() async {
-    if (!mounted) return;
+    if (!mounted || !isPollingVisible || _storageInFlight) return;
+    _storageInFlight = true;
     setState(() => _isLoadingStorage = true);
-    final storage = await ref
-        .read(appStateProvider)
-        .fetchSystemStorageDetails(context: context);
-    if (!mounted) return;
-    setState(() {
-      _storage = storage;
-      _isLoadingStorage = false;
-    });
+    try {
+      final storage = await ref
+          .read(appStateProvider)
+          .fetchSystemStorageDetails(context: context);
+      if (!mounted) return;
+      setState(() {
+        _storage = storage;
+        _isLoadingStorage = false;
+      });
+    } finally {
+      _storageInFlight = false;
+    }
   }
 
   void _appendCurrentSample() {

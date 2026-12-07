@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openwalla/main.dart';
 import 'package:openwalla/models/adblock_report.dart';
 import 'package:openwalla/widgets/luci_app_bar.dart';
+import 'package:openwalla/utils/visible_screen_polling.dart';
 
 class AdblockReportsScreen extends ConsumerStatefulWidget {
   const AdblockReportsScreen({super.key});
@@ -14,7 +15,8 @@ class AdblockReportsScreen extends ConsumerStatefulWidget {
       _AdblockReportsScreenState();
 }
 
-class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen> {
+class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen>
+    with VisibleScreenPolling<AdblockReportsScreen> {
   final _search = TextEditingController();
   final _scroll = ScrollController();
   final _rows = <AdblockDnsRequest>[];
@@ -28,7 +30,6 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(_load);
     _scroll.addListener(() {
       if (_scroll.position.extentAfter < 300 &&
           !_loading &&
@@ -37,14 +38,29 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen> {
         unawaited(_load(more: true));
       }
     });
+  }
+
+  @override
+  void onPollingVisibilityChanged(bool visible) {
+    _refreshTimer?.cancel();
+    if (!visible) {
+      _generation++;
+      _searchTimer?.cancel();
+      _loading = false;
+      return;
+    }
+    if (_report == null ||
+        (_rows.length <= 200 &&
+            (!_scroll.hasClients || _scroll.offset < 100))) {
+      unawaited(_load());
+    }
     _refreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      final lifecycle = WidgetsBinding.instance.lifecycleState;
       if (mounted &&
           !_loading &&
           _rows.length <= 200 &&
           (!_scroll.hasClients || _scroll.offset < 100) &&
           ModalRoute.of(context)?.isCurrent == true &&
-          (lifecycle == null || lifecycle == AppLifecycleState.resumed)) {
+          isPollingVisible) {
         unawaited(_load());
       }
     });
@@ -63,7 +79,7 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen> {
   }
 
   Future<void> _load({bool more = false}) async {
-    if (!mounted) return;
+    if (!mounted || !isPollingVisible) return;
     final generation = ++_generation;
     final before = more ? _report?.nextId : null;
     setState(() {

@@ -2447,6 +2447,33 @@ class AppState extends ChangeNotifier {
 
   Timer? _throughputTimer;
   Timer? _systemInfoTimer;
+  bool _dashboardPollingVisible = false;
+  int _dashboardPollingEpoch = 0;
+  bool _throughputUpdateInFlight = false;
+  bool _systemInfoUpdateInFlight = false;
+
+  bool get _canPollDashboard {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return _dashboardPollingVisible &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+  }
+
+  void setDashboardPollingVisible(bool visible) {
+    if (_dashboardPollingVisible == visible) return;
+    _dashboardPollingVisible = visible;
+    _dashboardPollingEpoch++;
+    _throughputTimer?.cancel();
+    _systemInfoTimer?.cancel();
+    _throughputTimer = null;
+    _systemInfoTimer = null;
+    _throughputService?.resetBaseline();
+    if (visible && _dashboardData != null) {
+      _startThroughputTimer();
+      _startSystemInfoTimer();
+      unawaited(_updateThroughputOnly());
+      unawaited(_updateSystemInfoOnly());
+    }
+  }
 
   // Add rebooting state
   bool _isRebooting = false;
@@ -13519,7 +13546,7 @@ done | sort -nr | head -n ''' +
   void _startThroughputTimer() {
     _throughputTimer?.cancel();
     // Don't start timer if we're rebooting
-    if (_isRebooting) {
+    if (_isRebooting || !_canPollDashboard) {
       return;
     }
     _throughputTimer = Timer.periodic(
@@ -13532,7 +13559,7 @@ done | sort -nr | head -n ''' +
 
   void _startSystemInfoTimer() {
     _systemInfoTimer?.cancel();
-    if (_isRebooting) {
+    if (_isRebooting || !_canPollDashboard) {
       return;
     }
     _systemInfoTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
@@ -13541,6 +13568,16 @@ done | sort -nr | head -n ''' +
   }
 
   Future<void> _updateSystemInfoOnly() async {
+    if (!_canPollDashboard || _systemInfoUpdateInFlight) return;
+    _systemInfoUpdateInFlight = true;
+    try {
+      await _fetchSystemInfoSample(_dashboardPollingEpoch);
+    } finally {
+      _systemInfoUpdateInFlight = false;
+    }
+  }
+
+  Future<void> _fetchSystemInfoSample(int pollingEpoch) async {
     final generation = _dashboardGeneration;
     if (_isRebooting ||
         _offlineViewing ||
@@ -13553,6 +13590,11 @@ done | sort -nr | head -n ''' +
       try {
         final result = await _apiService!.callSimple('system', 'info', {});
         if (result is List && result.length > 1 && result[0] == 0) {
+          if (!_canPollDashboard ||
+              pollingEpoch != _dashboardPollingEpoch ||
+              generation != _dashboardGeneration) {
+            return;
+          }
           _dashboardData = {
             ...?_dashboardData,
             'sysInfo': result[1],
@@ -13587,7 +13629,9 @@ done | sort -nr | head -n ''' +
 
       if (result is List && result.length > 1 && result[0] == 0) {
         final conntrackData = await conntrackFuture;
-        if (generation != _dashboardGeneration ||
+        if (!_canPollDashboard ||
+            pollingEpoch != _dashboardPollingEpoch ||
+            generation != _dashboardGeneration ||
             _offlineViewing ||
             _automaticConnectionLost) {
           return;
@@ -13607,6 +13651,16 @@ done | sort -nr | head -n ''' +
 
   /// Updates only throughput data without refetching the entire dashboard
   Future<void> _updateThroughputOnly() async {
+    if (!_canPollDashboard || _throughputUpdateInFlight) return;
+    _throughputUpdateInFlight = true;
+    try {
+      await _fetchThroughputSample(_dashboardPollingEpoch);
+    } finally {
+      _throughputUpdateInFlight = false;
+    }
+  }
+
+  Future<void> _fetchThroughputSample(int pollingEpoch) async {
     final generation = _dashboardGeneration;
     if (_offlineViewing || _automaticConnectionLost) return;
     // Don't try to update throughput during reboot
@@ -13618,6 +13672,11 @@ done | sort -nr | head -n ''' +
       // For reviewer mode, get network devices data only
       try {
         final result = await _apiService!.callSimple('network', 'device', {});
+        if (!_canPollDashboard ||
+            pollingEpoch != _dashboardPollingEpoch ||
+            generation != _dashboardGeneration) {
+          return;
+        }
         final networkData = result[1] as Map<String, dynamic>?;
         final wanDeviceNames = {'eth0'}; // Mock WAN device
 
@@ -13669,7 +13728,9 @@ done | sort -nr | head -n ''' +
         params: {},
       );
 
-      if (generation != _dashboardGeneration ||
+      if (!_canPollDashboard ||
+          pollingEpoch != _dashboardPollingEpoch ||
+          generation != _dashboardGeneration ||
           _offlineViewing ||
           _automaticConnectionLost) {
         return;
@@ -13728,6 +13789,7 @@ done | sort -nr | head -n ''' +
   }
 
   void _cancelThroughputTimer() {
+    _dashboardPollingEpoch++;
     _throughputTimer?.cancel();
     _systemInfoTimer?.cancel();
     _throughputService?.clear();

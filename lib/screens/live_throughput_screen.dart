@@ -8,6 +8,7 @@ import 'package:openwalla/models/client.dart';
 import 'package:openwalla/screens/router_dashboard_settings_screen.dart';
 import 'package:openwalla/state/app_state.dart';
 import 'package:openwalla/widgets/luci_app_bar.dart';
+import 'package:openwalla/utils/visible_screen_polling.dart';
 
 class LiveThroughputScreen extends ConsumerStatefulWidget {
   const LiveThroughputScreen({super.key});
@@ -18,7 +19,7 @@ class LiveThroughputScreen extends ConsumerStatefulWidget {
 }
 
 class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen>
-    with WidgetsBindingObserver {
+    with VisibleScreenPolling<LiveThroughputScreen> {
   static const _historyLimit = 36;
   static const _blue = Color(0xFF188CFF);
   static const _orange = Color(0xFFF27C24);
@@ -33,7 +34,7 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen>
   bool _paused = false;
   bool _loading = true;
   bool _sampling = false;
-  bool _foreground = true;
+  int _sampleEpoch = 0;
   String? _routerKey;
   DateTime? _clientsLoadedAt;
   String? _error;
@@ -48,26 +49,20 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen>
   }
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await _sample();
-      if (mounted) _startTimer();
-    });
-  }
-
-  @override
   void dispose() {
     _refreshTimer?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+  void onPollingVisibilityChanged(bool visible) {
+    _sampleEpoch++;
+    _refreshTimer?.cancel();
     _tracker.reset();
+    if (visible && !_paused) {
+      unawaited(_sample());
+      _startTimer();
+    }
   }
 
   Future<void> _loadClients() async {
@@ -97,6 +92,7 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen>
 
   void _startTimer() {
     _refreshTimer?.cancel();
+    if (!isPollingVisible || _paused) return;
     _refreshTimer = Timer.periodic(_refreshInterval, (_) {
       if (!_paused) unawaited(_sample());
     });
@@ -121,7 +117,8 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen>
   }
 
   Future<void> _sample() async {
-    if (!mounted || _sampling || _paused || !_foreground) return;
+    if (!mounted || _sampling || _paused || !isPollingVisible) return;
+    final epoch = _sampleEpoch;
     if (ModalRoute.of(context)?.isCurrent == false) {
       _tracker.reset();
       return;
@@ -150,13 +147,19 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen>
           DateTime.now().difference(_clientsLoadedAt!).inSeconds >= 30) {
         await _loadClients();
       }
-      if (!mounted || appState.selectedRouter != router) return;
+      if (!mounted ||
+          !isPollingVisible ||
+          epoch != _sampleEpoch ||
+          appState.selectedRouter != router) {
+        return;
+      }
       final counters = await appState.fetchLiveDeviceTrafficCounters(
         context: context,
       );
       if (!mounted ||
           _paused ||
-          !_foreground ||
+          !isPollingVisible ||
+          epoch != _sampleEpoch ||
           ModalRoute.of(context)?.isCurrent == false ||
           '${appState.selectedRouter?.id}|${appState.selectedRouter?.fingerprint}' !=
               routerKey) {
@@ -209,7 +212,7 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen>
       });
     } catch (e) {
       _tracker.reset();
-      if (!mounted) return;
+      if (!mounted || !isPollingVisible || epoch != _sampleEpoch) return;
       setState(() {
         _error = 'Unable to load live device throughput.';
         _loading = false;
@@ -308,9 +311,14 @@ class _LiveThroughputScreenState extends ConsumerState<LiveThroughputScreen>
                 : 'Pause live throughput',
             onPressed: () {
               final resume = _paused;
+              _sampleEpoch++;
               _tracker.reset();
               setState(() => _paused = !_paused);
-              if (resume) unawaited(_sample());
+              _refreshTimer?.cancel();
+              if (resume) {
+                unawaited(_sample());
+                _startTimer();
+              }
             },
             icon: Icon(
               _paused ? Icons.play_arrow_rounded : Icons.pause_rounded,

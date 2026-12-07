@@ -8,6 +8,7 @@ import 'package:openwalla/main.dart';
 import 'package:openwalla/models/system_resource_metrics.dart';
 import 'package:openwalla/widgets/luci_app_bar.dart';
 import 'package:openwalla/widgets/summary_tile_content.dart';
+import 'package:openwalla/utils/visible_screen_polling.dart';
 import 'package:openwalla/widgets/offline_snapshot_banner.dart';
 import 'package:openwalla/widgets/dashboard_quarantine_banner.dart';
 import 'package:openwalla/widgets/dashboard_network_panel.dart';
@@ -47,7 +48,7 @@ class DashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen>
-    with WidgetsBindingObserver {
+    with VisibleScreenPolling<DashboardScreen> {
   static const Color _openwallaCyan = Color(0xFF18AEEA);
   static const Color _openwallaOrange = Color(0xFFF27C24);
   static const Color _openwallaGreen = Color(0xFF20CF70);
@@ -61,16 +62,16 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   Timer? _summaryRefreshTimer;
   bool _summaryRefreshInFlight = false;
   bool _dashboardRefreshInFlight = false;
+  late final AppState _pollingState;
   final PageController _shortcutPageController = PageController();
   int _shortcutPanelPage = 0;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
+    _pollingState = ref.read(appStateProvider);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_loadDashboardAndWarmStatistics());
-      _startSummaryRefreshTimer();
+      if (isPollingVisible) unawaited(_loadDashboardAndWarmStatistics());
     });
   }
 
@@ -80,7 +81,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     try {
       final appState = ref.read(appStateProvider);
       await appState.fetchDashboardData();
-      if (!mounted) return;
+      if (!mounted || !isPollingVisible) return;
       appState.warmStatisticsData(force: force);
     } finally {
       if (mounted) {
@@ -93,19 +94,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   void dispose() {
     _summaryRefreshTimer?.cancel();
     _shortcutPageController.dispose();
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+  void onPollingVisibilityChanged(bool visible) {
+    _pollingState.setDashboardPollingVisible(visible);
+    if (visible) {
       _startSummaryRefreshTimer();
-      _refreshSummaryCounts();
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.detached ||
-        state == AppLifecycleState.hidden) {
+      if (!_dashboardRefreshInFlight) {
+        if (_pollingState.dashboardData == null) {
+          unawaited(_loadDashboardAndWarmStatistics());
+        } else {
+          unawaited(_refreshSummaryCounts());
+        }
+      }
+    } else {
       _summaryRefreshTimer?.cancel();
       _summaryRefreshTimer = null;
     }
@@ -113,13 +117,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
 
   void _startSummaryRefreshTimer() {
     _summaryRefreshTimer?.cancel();
+    if (!isPollingVisible) return;
     _summaryRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       _refreshSummaryCounts();
     });
   }
 
   Future<void> _refreshSummaryCounts() async {
-    if (!mounted || _summaryRefreshInFlight) return;
+    if (!mounted || !isPollingVisible || _summaryRefreshInFlight) return;
     _summaryRefreshInFlight = true;
     try {
       await ref

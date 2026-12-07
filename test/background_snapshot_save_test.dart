@@ -67,6 +67,9 @@ class _Api implements IApiService {
   Map<String, dynamic> firewall = {'values': <String, dynamic>{}};
   bool firewallFails = false;
   bool portsFail = false;
+  int systemReads = 0;
+  int throughputReads = 0;
+  Completer<dynamic>? infoGate;
   @override
   Future<dynamic> call(
     String ipAddress,
@@ -101,6 +104,7 @@ class _Api implements IApiService {
       };
     }
     if (method == 'getNetworkDevices') {
+      throughputReads++;
       return {
         'lan1': {
           'devtype': 'dsa',
@@ -121,8 +125,10 @@ class _Api implements IApiService {
         if (boardGate != null) await boardGate!.future;
       }
     }
-    if (object == 'system' && method == 'info' && infoFailure != null) {
-      throw infoFailure!;
+    if (object == 'system' && method == 'info') {
+      systemReads++;
+      if (infoFailure != null) throw infoFailure!;
+      if (infoGate != null) return infoGate!.future;
     }
     if (object == 'uci') {
       if (params?['config'] == 'firewall') {
@@ -208,6 +214,61 @@ void main() {
     await Future.wait(cache.writes);
     final snapshot = cache.saved['router-a:dashboard'] as Map;
     expect(snapshot['ethernetPorts'], state.dashboardData?['ethernetPorts']);
+  });
+
+  testWidgets('global dashboard timers stop while hidden and resume once', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await state.fetchDashboardData();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    });
+    api.systemReads = api.throughputReads = 0;
+    await tester.pump(const Duration(seconds: 15));
+    expect(api.systemReads, 0);
+    expect(api.throughputReads, 0);
+    state.setDashboardPollingVisible(true);
+    await tester.pump();
+    expect(api.systemReads, 1);
+    expect(api.throughputReads, 1);
+    state.setDashboardPollingVisible(true);
+    await tester.pump();
+    expect(api.systemReads, 1);
+    state.setDashboardPollingVisible(false);
+    await tester.pump(const Duration(seconds: 30));
+    expect(api.systemReads, 1);
+    expect(api.throughputReads, 1);
+    state.setDashboardPollingVisible(true);
+    await tester.pump();
+    expect(api.systemReads, 2);
+    expect(api.throughputReads, 2);
+    state.setDashboardPollingVisible(false);
+  });
+
+  testWidgets('slow polls never overlap and hidden responses are ignored', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await state.fetchDashboardData();
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    });
+    api.systemReads = 0;
+    final gate = api.infoGate = Completer<dynamic>();
+    state.setDashboardPollingVisible(true);
+    await tester.pump(const Duration(seconds: 30));
+    expect(api.systemReads, 1);
+    state.setDashboardPollingVisible(false);
+    gate.complete([
+      0,
+      {'uptime': 999999},
+    ]);
+    await tester.pump();
+    expect((state.dashboardData?['sysInfo'] as Map?)?['uptime'], isNot(999999));
+    api.infoGate = null;
+    state.setDashboardPollingVisible(true);
+    await tester.pump();
+    expect(api.systemReads, 2);
+    state.setDashboardPollingVisible(false);
   });
   test(
     'unsupported port inventory never prevents the dashboard from loading',

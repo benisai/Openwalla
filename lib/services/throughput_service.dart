@@ -139,10 +139,7 @@ class ThroughputService {
       _lastTimestampPerInterface[interface] = now;
 
       // Initialize history for this interface
-      _rxHistoryPerInterface.putIfAbsent(interface, () => Queue<double>());
-      _txHistoryPerInterface.putIfAbsent(interface, () => Queue<double>());
-      _rxHistoryPerInterface[interface]!.add(0.0);
-      _txHistoryPerInterface[interface]!.add(0.0);
+      _addToInterfaceHistory(interface, 0.0, 0.0);
       return;
     }
 
@@ -279,5 +276,16 @@ class ThroughputService {
     _currentTxRatePerInterface.clear();
     _lastStatsPerInterface.clear();
     _lastTimestampPerInterface.clear();
+  }
+
+  void resetBaseline() {
+    _lastStats = null;
+    _lastTimestamp = null;
+    _lastStatsPerInterface.clear();
+    _lastTimestampPerInterface.clear();
+    _currentRxRate = 0;
+    _currentTxRate = 0;
+    _currentRxRatePerInterface.clear();
+    _currentTxRatePerInterface.clear();
   }
 }
