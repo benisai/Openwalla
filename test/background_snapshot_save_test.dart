@@ -10,9 +10,11 @@ import 'package:openwalla/services/interfaces/auth_service_interface.dart';
 import 'package:openwalla/services/router_service.dart';
 import 'package:openwalla/services/router_snapshot_cache.dart';
 import 'package:openwalla/services/router_access_guard.dart';
+import 'package:openwalla/services/router_acl_service.dart';
 import 'package:openwalla/state/app_state.dart';
 
 class _SlowCache extends RouterSnapshotCache {
+  Map<String, dynamic>? snapshot;
   final gate = Completer<void>();
   final started = <String>[];
   final saved = <String, Object?>{};
@@ -21,7 +23,7 @@ class _SlowCache extends RouterSnapshotCache {
 
   @override
   Future<Map<String, dynamic>?> load(String id, String? fingerprint) async =>
-      null;
+      snapshot;
 
   @override
   Future<void> save(
@@ -49,6 +51,18 @@ class _Auth implements IAuthService {
   @override
   bool get isAuthenticated => authenticated;
   @override
+  Future<void> login(
+    String ipAddress,
+    String username,
+    String password,
+    bool useHttps, {
+    BuildContext? context,
+    bool saveCredentials = true,
+  }) async {
+    authenticated = true;
+  }
+
+  @override
   Future<void> logout() async {
     authenticated = false;
   }
@@ -57,7 +71,22 @@ class _Auth implements IAuthService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _Acl extends RouterAclService {
+  @override
+  Future<RouterAclStatus> check({
+    required String host,
+    required String username,
+    required String password,
+    int port = 22,
+  }) async => RouterAclStatus.present;
+}
+
 class _Api implements IApiService {
+  String serial = 'a';
+  String? hostname;
+  Completer<void>? dashboardStarted;
+  final identityStarted = Completer<void>();
+  Completer<void>? identityGate;
   final commands = <String>[];
   Object? infoFailure;
   bool probeFails = false;
@@ -117,12 +146,21 @@ class _Api implements IApiService {
       };
     }
     if (object == 'system' && method == 'board') {
+      if (receiveTimeout == const Duration(seconds: 4)) {
+        if (!identityStarted.isCompleted) identityStarted.complete();
+        await identityGate?.future;
+        return {'serial': serial};
+      }
       if (receiveTimeout == const Duration(seconds: 3)) {
         probes++;
         if (probeFails) throw const SocketException('Network unreachable');
       } else {
         boardReads++;
+        if (dashboardStarted?.isCompleted == false) {
+          dashboardStarted!.complete();
+        }
         if (boardGate != null) await boardGate!.future;
+        if (hostname != null) return {'hostname': hostname};
       }
     }
     if (object == 'system' && method == 'info') {
@@ -194,9 +232,99 @@ void main() {
       routerService: routers,
       apiService: api,
       authService: _Auth(),
+      routerAclService: _Acl(),
     );
     await state.initialized;
   });
+  test('verified login hands off saved data before one live refresh', () async {
+    await routers.updateRouter(
+      routers.selectedRouter!.copyWith(fingerprint: 'serial:a'),
+    );
+    cache.snapshot = {
+      'sections': {
+        'dashboard': {
+          'data': {
+            'boardInfo': {'hostname': 'Saved router'},
+          },
+        },
+      },
+    };
+    final identity = api.identityGate = Completer<void>();
+    final login = state.login(
+      '192.168.1.1',
+      'root',
+      '',
+      false,
+      fromRouter: true,
+      deferDashboardRefresh: true,
+    );
+    await api.identityStarted.future;
+    expect(state.isLoading, isTrue);
+    expect(state.dashboardData, isNull);
+    expect(api.boardReads, 0);
+    identity.complete();
+    expect(await login, isTrue);
+    expect(state.dashboardData?['boardInfo']['hostname'], 'Saved router');
+    expect(state.showingSavedData, isTrue);
+    expect(state.isDashboardLoading, isTrue);
+    expect(api.boardReads, 0);
+
+    final gate = api.boardGate = Completer<void>();
+    final started = api.dashboardStarted = Completer<void>();
+    api.hostname = 'Live router';
+    final refresh = state.fetchDashboardData();
+    expect(state.fetchDashboardData(), same(refresh));
+    await started.future;
+    expect(state.dashboardData?['boardInfo']['hostname'], 'Saved router');
+    gate.complete();
+    await refresh;
+    expect(api.systemReads, 1);
+    expect(state.dashboardData?['boardInfo']['hostname'], 'Live router');
+    expect(state.isDashboardLoading, isFalse);
+  });
+
+  test('different router identity still rejects early login', () async {
+    await routers.updateRouter(
+      routers.selectedRouter!.copyWith(fingerprint: 'serial:a'),
+    );
+    api.serial = 'different';
+    expect(
+      await state.login(
+        '192.168.1.1',
+        'root',
+        '',
+        false,
+        fromRouter: true,
+        deferDashboardRefresh: true,
+      ),
+      isFalse,
+    );
+    expect(state.errorMessage, contains('different router'));
+    expect(api.boardReads, 0);
+  });
+  test(
+    'verified login without a snapshot shows the dashboard loading state',
+    () async {
+      await routers.updateRouter(
+        routers.selectedRouter!.copyWith(fingerprint: 'serial:a'),
+      );
+      expect(
+        await state.login(
+          '192.168.1.1',
+          'root',
+          '',
+          false,
+          fromRouter: true,
+          deferDashboardRefresh: true,
+        ),
+        isTrue,
+      );
+      expect(state.dashboardData, isNull);
+      expect(state.showingSavedData, isFalse);
+      expect(state.isDashboardLoading, isTrue);
+      expect(api.boardReads, 0);
+    },
+  );
   tearDown(() async {
     if (!cache.gate.isCompleted) cache.gate.complete();
     await Future.wait(cache.writes);

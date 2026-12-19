@@ -62,6 +62,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   Timer? _summaryRefreshTimer;
   bool _summaryRefreshInFlight = false;
   bool _dashboardRefreshInFlight = false;
+  bool _needsInitialRefresh = true;
   late final AppState _pollingState;
   final PageController _shortcutPageController = PageController();
   int _shortcutPanelPage = 0;
@@ -70,9 +71,6 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   void initState() {
     super.initState();
     _pollingState = ref.read(appStateProvider);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (isPollingVisible) unawaited(_loadDashboardAndWarmStatistics());
-    });
   }
 
   Future<void> _loadDashboardAndWarmStatistics({bool force = false}) async {
@@ -103,7 +101,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
     if (visible) {
       _startSummaryRefreshTimer();
       if (!_dashboardRefreshInFlight) {
-        if (_pollingState.dashboardData == null) {
+        if (_needsInitialRefresh || _pollingState.dashboardData == null) {
+          _needsInitialRefresh = false;
           unawaited(_loadDashboardAndWarmStatistics());
         } else {
           unawaited(_refreshSummaryCounts());
@@ -124,7 +123,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   Future<void> _refreshSummaryCounts() async {
-    if (!mounted || !isPollingVisible || _summaryRefreshInFlight) return;
+    if (!mounted ||
+        !isPollingVisible ||
+        _summaryRefreshInFlight ||
+        _dashboardRefreshInFlight) {
+      return;
+    }
     _summaryRefreshInFlight = true;
     try {
       await ref
@@ -1901,7 +1905,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
             savedAt: appState.offlineViewing || appState.routerConnectionLost
                 ? appState.snapshotSavedAt
                 : appState.staleSectionSavedAt,
-            reconnecting: appState.isLoading,
+            reconnecting: appState.isLoading || appState.isDashboardLoading,
             onReconnect: () => appState.retryDashboardConnection(),
           ),
           Expanded(child: dashboard),

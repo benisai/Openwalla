@@ -214,6 +214,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
           savedRouter.password,
           savedRouter.useHttps,
           fromRouter: true,
+          deferDashboardRefresh: true,
           saveCredentials: true,
           context: context,
         );
@@ -376,6 +377,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen>
         pass,
         parsedUrl.useHttps,
         fromRouter: false,
+        deferDashboardRefresh: true,
         saveCredentials: _saveCredentials,
         context: context,
       );

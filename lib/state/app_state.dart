@@ -2132,7 +2132,7 @@ class AppState extends ChangeNotifier {
   RouterService? _routerService;
   ThroughputService? _throughputService;
   final HttpClientManager _httpClientManager = HttpClientManager();
-  final RouterAclService _routerAclService = RouterAclService();
+  final RouterAclService _routerAclService;
   List<Client> _clients = const [];
   late final RouterSnapshotCache _snapshotCache;
   final WifiSharingCache _wifiSharingCache = WifiSharingCache();
@@ -2141,6 +2141,7 @@ class AppState extends ChangeNotifier {
   bool _dashboardUsingSavedData = false;
   Timer? _dashboardRecoveryTimer;
   Future<void>? _dashboardFetch;
+  bool _deferredLoginRefresh = false;
   Future<void>? _dashboardRecovery;
   int _dashboardGeneration = 0;
   bool get routerConnectionLost => _automaticConnectionLost;
@@ -2467,7 +2468,7 @@ class AppState extends ChangeNotifier {
     _throughputTimer = null;
     _systemInfoTimer = null;
     _throughputService?.resetBaseline();
-    if (visible && _dashboardData != null) {
+    if (visible && _dashboardData != null && !_isDashboardLoading) {
       _startThroughputTimer();
       _startSystemInfoTimer();
       unawaited(_updateThroughputOnly());
@@ -2603,7 +2604,7 @@ class AppState extends ChangeNotifier {
     return true;
   }
 
-  AppState._() {
+  AppState._() : _routerAclService = RouterAclService() {
     _snapshotCache = RouterSnapshotCache();
     _initializationFuture = _initialize();
   }
@@ -2614,7 +2615,8 @@ class AppState extends ChangeNotifier {
     required RouterService routerService,
     required IApiService apiService,
     required IAuthService authService,
-  }) {
+    RouterAclService? routerAclService,
+  }) : _routerAclService = routerAclService ?? RouterAclService() {
     _snapshotCache = cache;
     _routerService = routerService;
     _apiService = apiService;
@@ -2823,11 +2825,14 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> _restoreDashboardPreferencesFromRouter() async {
+  Future<void> _restoreDashboardPreferencesFromRouter({int? generation}) async {
     if (_reviewerModeEnabled) return;
     try {
       final values = await _fetchOpenwallaUciValues();
-      if (values == null) return;
+      if (values == null ||
+          (generation != null && generation != _dashboardGeneration)) {
+        return;
+      }
       final dashboard = values['dashboard'];
       final encoded = dashboard is Map
           ? dashboard['app_preferences']?.toString() ?? ''
@@ -2886,8 +2891,11 @@ class AppState extends ChangeNotifier {
           jsonEncode(restored.toJson()),
         );
       }
+      if (generation != null && generation != _dashboardGeneration) return;
       await _saveDashboardPreferencesToRouter(restored);
-      notifyListeners();
+      if (generation == null || generation == _dashboardGeneration) {
+        notifyListeners();
+      }
     } catch (error, stack) {
       Logger.warning('Could not restore router dashboard profile: $error');
       Logger.debug('Router dashboard profile restore stack: $stack');
@@ -4931,8 +4939,10 @@ ${external ? '/etc/init.d/openwalla-netify-collector stop >/dev/null 2>&1 || tru
     bool useHttps, {
     bool fromRouter = false,
     bool saveCredentials = true,
+    bool deferDashboardRefresh = false,
     BuildContext? context,
   }) async {
+    final previousProfile = selectedRouter;
     invalidateDevicesPageData();
     invalidateNotificationsPageData();
     _invalidateDashboardRequests();
@@ -5026,13 +5036,30 @@ ${external ? '/etc/init.d/openwalla-netify-collector stop >/dev/null 2>&1 || tru
         _offlineViewing = false;
         _automaticConnectionLost = false;
         _dashboardUsingSavedData = false;
+        _dashboardError = null;
         RouterAccessGuard.offline = false;
         final currentRouter = selectedRouter;
-        if (currentRouter != null && _dashboardRouterId != currentRouter.id) {
+        if (currentRouter != null &&
+            (_dashboardRouterId != currentRouter.id ||
+                previousProfile?.fingerprint != currentRouter.fingerprint)) {
           _dashboardData = null;
           _clients = const [];
           _hasOfflineSnapshot = false;
           await _restoreDashboardSnapshot(currentRouter);
+        }
+        // Only hand off cached data early after matching the live router to
+        // the selected profile. Keep the existing path for unverified routers.
+        if (deferDashboardRefresh &&
+            fingerprint != null &&
+            currentRouter?.fingerprint == fingerprint &&
+            currentRouter?.ipAddress == ip &&
+            currentRouter?.useHttps == actualUseHttps) {
+          _dashboardUsingSavedData = _dashboardData != null;
+          _deferredLoginRefresh = true;
+          _isDashboardLoading = true;
+          _isLoading = false;
+          notifyListeners();
+          return true;
         }
         await _restoreDashboardPreferencesFromRouter();
         await fetchDashboardData();
@@ -5152,6 +5179,7 @@ ${external ? '/etc/init.d/openwalla-netify-collector stop >/dev/null 2>&1 || tru
 
   void _invalidateDashboardRequests() {
     _dashboardGeneration++;
+    _deferredLoginRefresh = false;
     _dashboardFetch = null;
     _dashboardRecovery = null;
     _dashboardRecoveryTimer?.cancel();
@@ -5255,12 +5283,24 @@ ${external ? '/etc/init.d/openwalla-netify-collector stop >/dev/null 2>&1 || tru
     final generation = _dashboardGeneration;
     late final Future<void> request;
     request =
-        Future<void>(
-          () => _fetchDashboardData(
+        Future<void>(() async {
+          if (generation != _dashboardGeneration) return;
+          final afterLogin = _deferredLoginRefresh;
+          _deferredLoginRefresh = false;
+          if (afterLogin) {
+            await _restoreDashboardPreferencesFromRouter(
+              generation: generation,
+            );
+          }
+          await _fetchDashboardData(
             allowAuthRetry: allowAuthRetry,
             generation: generation,
-          ),
-        ).whenComplete(() {
+          );
+          if (afterLogin && generation == _dashboardGeneration) {
+            warmDeviceAndNotificationPages();
+            unawaited(checkRouterAclAfterLogin());
+          }
+        }).whenComplete(() {
           if (identical(_dashboardFetch, request)) _dashboardFetch = null;
         });
     _dashboardFetch = request;
