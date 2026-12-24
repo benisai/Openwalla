@@ -143,10 +143,10 @@ void main() {
   }
 
   testWidgets(
-    'counts logical networks and active APs, not loopback or repeaters',
+    'counts LAN networks and active APs, not WAN, VPN, loopback or repeaters',
     (tester) async {
       await mount(tester, sample());
-      expect(find.text('4 Networks'), findsOneWidget);
+      expect(find.text('1 Networks'), findsOneWidget);
       expect(find.text('2 Wi-Fi'), findsOneWidget);
       expect(find.byTooltip('LAN 2: Down'), findsOneWidget);
       expect(find.byTooltip('WAN: Unknown'), findsOneWidget);
@@ -172,6 +172,60 @@ void main() {
     expect(network, 2);
     expect(wifi, 1);
   });
+
+  testWidgets(
+    'counts custom LAN bridges and VLAN devices, including down networks',
+    (tester) async {
+      final data = sample();
+      data['networkDevices'] = {
+        'guest_bridge': {'bridge': true},
+        'tagged_iot': {'type': '8021q'},
+        'overlay0': {'tunnel': true},
+      };
+      data['interfaceDump'] = {
+        'interface': [
+          {
+            'interface': 'lan',
+            'proto': 'dhcp',
+            'route': [
+              {'target': '0.0.0.0', 'mask': 0},
+            ],
+          },
+          {'interface': 'lan', 'device': 'br-lan'},
+          {'interface': 'guest', 'device': 'guest_bridge'},
+          {'interface': 'iot', 'device': 'br-lan.20', 'up': false},
+          {'interface': 'cameras', 'device': 'eth0.30'},
+          {'interface': 'lab', 'device': 'tagged_iot'},
+          {'interface': 'vlan40', 'up': false},
+          {'interface': 'wan', 'device': 'eth0.2'},
+          {'interface': 'wwan', 'device': 'br-uplink'},
+          {
+            'interface': 'internet',
+            'device': 'eth0.99',
+            'route': [
+              {'target': '0.0.0.0', 'mask': 0},
+            ],
+          },
+          {
+            'interface': 'internet6',
+            'device': 'eth0.99',
+            'route': [
+              {'target': '::', 'mask': '0'},
+            ],
+          },
+          {'interface': 'remote', 'device': 'br-remote', 'proto': 'wireguard'},
+          {'interface': 'overlay', 'device': 'overlay0'},
+          {'interface': 'lan6', 'device': 'br-lan', 'proto': 'dhcpv6'},
+          {'interface': 'loopback', 'device': 'lo'},
+          {'interface': 'unclassified'},
+        ],
+      };
+      await mount(tester, data);
+      expect(find.text('6 Networks'), findsOneWidget);
+      expect(find.text('2 Wi-Fi'), findsOneWidget);
+      expect(find.byTooltip('LAN and VLAN networks'), findsOneWidget);
+    },
+  );
   testWidgets(
     'hidden Wi-Fi removes its icon and count without hiding Ethernet',
     (tester) async {
@@ -182,7 +236,7 @@ void main() {
       );
       expect(find.byTooltip('Active Wi-Fi access points'), findsNothing);
       expect(find.byIcon(Icons.wifi_rounded), findsNothing);
-      expect(find.text('4 Networks'), findsOneWidget);
+      expect(find.text('1 Networks'), findsOneWidget);
       expect(find.byKey(const ValueKey('network-port-lan1')), findsOneWidget);
       expect(tester.takeException(), isNull);
       final path = Platform.environment['NETWORK_PANEL_HIDDEN_SCREENSHOT'];
@@ -217,7 +271,7 @@ void main() {
             i <= 4 ? findsOneWidget : findsNothing,
           );
         }
-        expect(find.text('4 Networks'), findsOneWidget);
+        expect(find.text('1 Networks'), findsOneWidget);
         expect(find.text('2 Wi-Fi'), findsOneWidget);
         if (count > 4) {
           expect(find.text('+${count - 4}'), findsOneWidget);
@@ -268,7 +322,11 @@ void main() {
             'bad',
             {},
             for (var i = 0; i < 20; i++)
-              {'interface': 'very-long-network-$i', 'up': i.isEven},
+              {
+                'interface': 'very-long-network-$i',
+                'device': 'br-guest$i',
+                'up': i.isEven,
+              },
           ],
         },
         'wireless': {

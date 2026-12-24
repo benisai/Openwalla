@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:openwalla/models/ethernet_port.dart';
 
-/// Compact overview of reported logical networks and active access points.
+/// Compact overview of local LAN/VLAN networks and active access points.
 class DashboardNetworkPanel extends StatelessWidget {
   const DashboardNetworkPanel({
     super.key,
@@ -25,6 +25,63 @@ class DashboardNetworkPanel extends StatelessWidget {
   static bool _false(Object? value) =>
       value == false || value == 0 || value == '0';
 
+  bool _isLocalNetwork(Map interface, String name) {
+    final lower = name.toLowerCase();
+    final protocol = '${interface['proto'] ?? ''}'.toLowerCase();
+    if (lower == 'loopback' ||
+        lower == 'lo' ||
+        RegExp(
+          r'^(?:wan|wwan|vpn|wg|tun|tap|tailscale|zerotier)',
+        ).hasMatch(lower) ||
+        const {
+          'dhcpv6',
+          'wireguard',
+          'ppp',
+          'pppoe',
+          'pptp',
+          'l2tp',
+          'openvpn',
+          'relay',
+          'gre',
+          'gretap',
+          'ipip',
+          '6in4',
+          '6to4',
+          '6rd',
+        }.contains(protocol)) {
+      return false;
+    }
+    final localName = RegExp(
+      r'^(?:lan|vlan)(?:[0-9]+|[_-].*)?$',
+    ).hasMatch(lower);
+    final routes = interface['route'];
+    if (!localName &&
+        routes is List &&
+        routes.whereType<Map>().any(
+          (route) =>
+              (route['target'] == '0.0.0.0' || route['target'] == '::') &&
+              (route['mask'] == null || '${route['mask']}' == '0'),
+        )) {
+      return false;
+    }
+    final devices = data['networkDevices'];
+    for (final key in ['device', 'l3_device']) {
+      final device = '${interface[key] ?? ''}';
+      final info = devices is Map ? devices[device] : null;
+      if (info is Map && _true(info['tunnel'])) return false;
+    }
+    if (localName) return true;
+    return ['device', 'l3_device'].any((key) {
+      final device = '${interface[key] ?? ''}';
+      final info = devices is Map ? devices[device] : null;
+      return device.startsWith('br-') ||
+          RegExp(r'^.+\.[0-9]+$').hasMatch(device) ||
+          (info is Map &&
+              (_true(info['bridge']) ||
+                  const {'bridge', '8021q', '8021ad'}.contains(info['type'])));
+    });
+  }
+
   List<({String name, bool? up})>? get _networks {
     final dump = data['interfaceDump'];
     final interfaces = dump is Map ? dump['interface'] : null;
@@ -32,7 +89,7 @@ class DashboardNetworkPanel extends StatelessWidget {
     final networks = <String, bool?>{};
     for (final interface in interfaces.whereType<Map>()) {
       final name = '${interface['interface'] ?? ''}'.trim();
-      if (name.isEmpty || name == 'loopback' || name == 'lo') continue;
+      if (name.isEmpty || !_isLocalNetwork(interface, name)) continue;
       final state = interface['up'];
       networks[name] = _true(state)
           ? true
@@ -212,7 +269,7 @@ class DashboardNetworkPanel extends StatelessWidget {
             icon: Icons.account_tree_outlined,
             count: networks?.length,
             label: 'Networks',
-            tooltip: 'Network interfaces',
+            tooltip: 'LAN and VLAN networks',
             onTap: onNetwork,
           ),
         ),
