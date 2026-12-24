@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:openwalla/main.dart';
@@ -8,6 +10,7 @@ import 'package:openwalla/models/repeater_connection_status.dart';
 import 'package:openwalla/state/app_state.dart';
 import 'dart:math';
 import 'package:openwalla/widgets/luci_app_bar.dart';
+import 'package:openwalla/widgets/repeater_connection_dialog.dart';
 import 'package:openwalla/screens/router_dashboard_settings_screen.dart';
 import 'package:openwalla/screens/port_forward_screen.dart';
 import 'package:openwalla/design/luci_design_system.dart';
@@ -4700,6 +4703,7 @@ class _RepeaterConnectionSheetState
   }
 
   Future<void> _join() async {
+    if (_isJoining) return;
     final ssid = widget.network.ssid.trim().isEmpty
         ? _hiddenSsidController.text.trim()
         : widget.network.ssid.trim();
@@ -4716,16 +4720,33 @@ class _RepeaterConnectionSheetState
       _error = null;
     });
     try {
-      await ref
-          .read(appStateProvider)
-          .connectWirelessWwan(
+      FocusScope.of(context).unfocus();
+      final state = ref.read(appStateProvider);
+      final password = _passwordController.text;
+      final dashboard = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => RepeaterConnectionDialog(
+          ssid: ssid,
+          connect: (onWaiting) => state.connectWirelessWwan(
             radioDevice: widget.radioDevice,
             network: widget.network,
             ssid: ssid,
-            password: _passwordController.text,
-            context: context,
-          );
-      if (mounted) Navigator.of(context).pop(true);
+            password: password,
+            context: dialogContext,
+            onWaitingForConnection: onWaiting,
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (dashboard == true) {
+        state.requestTab(0);
+        unawaited(
+          Navigator.of(context).pushNamedAndRemoveUntil('/', (_) => false),
+        );
+      } else {
+        setState(() => _isJoining = false);
+      }
     } catch (e) {
       if (!mounted) return;
       final detail = e

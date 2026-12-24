@@ -9846,10 +9846,11 @@ done | sort -nr | head -n ''' +
     required String ssid,
     required String password,
     BuildContext? context,
+    VoidCallback? onWaitingForConnection,
   }) async {
     if (_reviewerModeEnabled) {
+      onWaitingForConnection?.call();
       await Future.delayed(const Duration(seconds: 1));
-      await fetchDashboardData();
       return;
     }
 
@@ -9877,6 +9878,7 @@ done | sort -nr | head -n ''' +
     final bssid = network.bssid.trim();
 
     Future<void> verifyConnection() async {
+      onWaitingForConnection?.call();
       await RepeaterReconnectService(
         call: (object, method, params) => _apiService!.call(
           router.ipAddress,
@@ -9890,13 +9892,6 @@ done | sort -nr | head -n ''' +
           sendTimeout: const Duration(seconds: 5),
         ),
       ).wait(interface: wwanName, ssid: cleanSsid, bssid: bssid);
-      try {
-        await fetchDashboardData();
-      } catch (error) {
-        Logger.debug(
-          'Dashboard refresh after verified repeater join is pending: $error',
-        );
-      }
     }
 
     var configuredWithLuci = false;
