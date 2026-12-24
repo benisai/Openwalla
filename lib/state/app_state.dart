@@ -2269,6 +2269,9 @@ class AppState extends ChangeNotifier {
             ),
           )
           .toList();
+      if (savedClients != null) {
+        data['deviceCount'] = _clients.where((c) => c.isListedOnline).length;
+      }
       _dashboardData = data;
       _dashboardRouterId = router.id;
       _snapshotSavedAt = DateTime.tryParse(entry['savedAt']?.toString() ?? '');
@@ -2394,12 +2397,20 @@ class AppState extends ChangeNotifier {
   Future<List<Client>> loadDevicesPage({
     bool aggregate = false,
     bool force = false,
-  }) => _devicePageCache.load(
-    _devicePageKey(aggregate),
-    () =>
-        aggregate ? fetchAggregatedClients() : fetchClientsForSelectedRouter(),
-    force: force,
-  );
+  }) async {
+    final key = _devicePageKey(aggregate);
+    final clients = await _devicePageCache.load(
+      key,
+      () => aggregate
+          ? fetchAggregatedClients()
+          : fetchClientsForSelectedRouter(),
+      force: force,
+    );
+    if (!aggregate && key == _devicePageKey(false)) {
+      notifyListeners();
+    }
+    return clients;
+  }
 
   Future<List<OpenwallaNotification>> loadNotificationsPage({
     bool force = false,
@@ -5995,7 +6006,9 @@ ${external ? '/etc/init.d/openwalla-netify-collector stop >/dev/null 2>&1 || tru
     Map<String, Set<String>> associatedMacs,
   ) {
     if (deviceRecords.$1.isNotEmpty) {
-      return deviceRecords.$1.values.where((record) => !record.hidden).length;
+      return _clientsFromDeviceDbRecords(
+        deviceRecords,
+      ).where((client) => client.isListedOnline).length;
     }
     return _countRouterDevices(dhcpLeases, associatedMacs);
   }

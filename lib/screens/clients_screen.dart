@@ -364,7 +364,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                       .where((client) => !client.isBlocked && client.isOffline)
                       .toList();
                   final onlineClients = clients
-                      .where((client) => !client.isBlocked && !client.isOffline)
+                      .where((client) => client.isListedOnline)
                       .toList();
 
                   final blockedCount = blockedClients.length;

@@ -233,7 +233,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
   }
 
   Widget _buildDashboardSummaryCards(AppState appState) {
-    final deviceCount = appState.dashboardData?['deviceCount'];
+    final deviceCount =
+        appState
+            .devicesPageData()
+            ?.where((client) => client.isListedOnline)
+            .length ??
+        appState.dashboardData?['deviceCount'];
     final notificationCount = appState.dashboardData?['notificationCount'];
     final rulesCount = appState.dashboardData?['rulesCount'];
 

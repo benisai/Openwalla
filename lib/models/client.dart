@@ -226,6 +226,7 @@ class Client {
   }
 
   bool get isOffline => status.toLowerCase() == 'offline';
+  bool get isListedOnline => !isBlocked && !isOffline;
   bool get hasScheduledBlock => status.toLowerCase() == 'block-scheduled';
 
   // Get formatted lease time (e.g., "2d 4h 30m")

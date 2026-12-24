@@ -181,11 +181,44 @@ void main() {
   });
 
   test(
+    'dashboard count matches cached online devices, including zero',
+    () async {
+      Client device(int id, {String status = 'online', bool blocked = false}) =>
+          Client(
+            ipAddress: '192.168.1.$id',
+            macAddress: '02:00:00:00:00:0$id',
+            hostname: 'Device $id',
+            status: status,
+            isBlocked: blocked,
+          );
+      for (final onlineCount in [2, 0]) {
+        await cache.save('uuid-a', 'serial:a', 'devices', [
+          for (var i = 0; i < onlineCount; i++)
+            RouterSnapshotCache.encodeClient(device(i + 1)),
+          RouterSnapshotCache.encodeClient(device(3, status: 'offline')),
+          RouterSnapshotCache.encodeClient(device(4, blocked: true)),
+        ]);
+        expect(await state.openOfflineSnapshot(), isTrue);
+        expect(state.dashboardData!['deviceCount'], onlineCount);
+        var notifications = 0;
+        void changed() => notifications++;
+        state.addListener(changed);
+        final clients = await state.loadDevicesPage(force: true);
+        state.removeListener(changed);
+        expect(clients.where((c) => c.isListedOnline).length, onlineCount);
+        expect(state.devicesPageData(), clients);
+        expect(notifications, greaterThan(0));
+      }
+    },
+  );
+
+  test(
     'opens saved dashboard, network, Wi-Fi and devices without authenticating',
     () async {
       expect(state.hasOfflineSnapshot, isTrue);
       expect(await state.openOfflineSnapshot(), isTrue);
       expect(state.offlineViewing, isTrue);
+      expect(state.dashboardData!['deviceCount'], 1);
       expect(auth.isAuthenticated, isFalse);
       expect(state.dashboardData!['boardInfo'], isA<Map<String, dynamic>>());
       expect(
