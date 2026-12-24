@@ -8,6 +8,17 @@ import 'package:openwalla/state/app_state.dart';
 
 class _LanState extends ChangeNotifier implements AppState {
   final requestedInterfaces = <String>[];
+  final savedConfigs = <OpenwrtNetworkInterfaceConfig>[];
+
+  @override
+  Future<bool> saveNetworkInterfaceConfig(
+    OpenwrtNetworkInterfaceConfig config, {
+    String? previousIpAddress,
+    BuildContext? context,
+  }) async {
+    savedConfigs.add(config);
+    return false;
+  }
 
   @override
   Future<OpenwrtNetworkInterfaceConfig?> fetchNetworkInterfaceConfig(
@@ -117,6 +128,70 @@ void main() {
             ),
           );
         }
+        expect(tester.takeException(), isNull);
+
+        Future<void> edit(String label, String value) async {
+          await tester.ensureVisible(field(label));
+          await tester.enterText(field(label), value);
+        }
+
+        Future<void> save() async {
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pumpAndSettle();
+          final button = find.widgetWithText(FilledButton, 'Save');
+          await Scrollable.ensureVisible(
+            tester.element(button),
+            alignment: 0.5,
+          );
+          await tester.pumpAndSettle();
+          expect(button.hitTestable(), findsOneWidget);
+          await tester.tap(button);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+
+        for (final label in [
+          'IP Address',
+          'Subnet Mask',
+          'Start IP Address',
+          'End IP Address',
+        ]) {
+          for (final invalid in [
+            '999.999.999.999',
+            '192.168.1',
+            '192.168.1.',
+            '',
+            '100',
+          ]) {
+            await edit('IP Address', '192.168.1.1');
+            await edit('Subnet Mask', '255.255.255.0');
+            await edit('Start IP Address', '192.168.1.100');
+            await edit('End IP Address', '192.168.1.199');
+            await edit(label, invalid);
+            await save();
+            expect(state.savedConfigs, isEmpty, reason: '$label: $invalid');
+            expect(
+              find.text(switch (label) {
+                'IP Address' => 'Enter a valid LAN IPv4 address.',
+                'Subnet Mask' => 'Enter a valid contiguous subnet mask.',
+                _ => 'Enter a valid DHCP start and end IP range.',
+              }),
+              findsOneWidget,
+            );
+            expect(find.text('Save'), findsOneWidget);
+            await tester.pump(const Duration(seconds: 6));
+            await tester.pumpAndSettle();
+          }
+        }
+        await edit('IP Address', '192.168.1.1');
+        await edit('Subnet Mask', '255.255.255.0');
+        await edit('Start IP Address', '192.168.1.100');
+        await edit('End IP Address', '192.168.1.199');
+        await save();
+        expect(state.savedConfigs, hasLength(1));
+        expect(state.savedConfigs.single.ipAddress, '192.168.1.1');
+        expect(state.savedConfigs.single.dhcpStart, 100);
+        expect(state.savedConfigs.single.dhcpLimit, 100);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       },

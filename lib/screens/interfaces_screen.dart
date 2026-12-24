@@ -3874,7 +3874,10 @@ class _NetworkInterfaceEditSheetState
 
   List<int>? _validIpv4Parts(String value) {
     final parts = value.trim().split('.');
-    if (parts.length != 4) return null;
+    if (parts.length != 4 ||
+        parts.any((part) => !RegExp(r'^[0-9]{1,3}$').hasMatch(part))) {
+      return null;
+    }
     final octets = parts.map(int.tryParse).toList();
     if (octets.any((octet) => octet == null || octet < 0 || octet > 255)) {
       return null;
@@ -3901,25 +3904,16 @@ class _NetworkInterfaceEditSheetState
     return _intToIpv4((router & mask) + offset);
   }
 
-  int _dhcpOffsetOrNumber(
-    String value,
-    int fallback,
-    int routerIp,
-    int netmask,
-  ) {
-    final trimmed = value.trim();
-    final ip = _ipv4ToInt(trimmed);
-    if (ip != null) return ip - (routerIp & netmask);
-    return int.tryParse(trimmed) ?? fallback;
+  int? _dhcpOffset(String value, int routerIp, int netmask) {
+    final ip = _ipv4ToInt(value);
+    return ip == null ? null : ip - (routerIp & netmask);
   }
 
   int? _ipv4ToInt(String value) {
-    final parts = value.trim().split('.');
-    if (parts.length != 4) return null;
+    final parts = _validIpv4Parts(value);
+    if (parts == null) return null;
     var result = 0;
-    for (final part in parts) {
-      final octet = int.tryParse(part);
-      if (octet == null || octet < 0 || octet > 255) return null;
+    for (final octet in parts) {
       result = (result << 8) + octet;
     }
     return result;
@@ -3979,22 +3973,12 @@ class _NetworkInterfaceEditSheetState
     final netmask = _netmaskController.text.trim();
     final routerIp = _ipv4ToInt(ipAddress);
     final mask = _ipv4ToInt(netmask);
-    final start = routerIp == null || mask == null
+    final start = !_dhcpEnabled || routerIp == null || mask == null
         ? current.dhcpStart
-        : _dhcpOffsetOrNumber(
-            _startIpController.text,
-            current.dhcpStart,
-            routerIp,
-            mask,
-          ).clamp(1, 65534);
-    final end = routerIp == null || mask == null
+        : _dhcpOffset(_startIpController.text, routerIp, mask) ?? 0;
+    final end = !_dhcpEnabled || routerIp == null || mask == null
         ? current.dhcpStart + current.dhcpLimit - 1
-        : _dhcpOffsetOrNumber(
-            _endIpController.text,
-            current.dhcpStart + current.dhcpLimit - 1,
-            routerIp,
-            mask,
-          ).clamp(1, 65534);
+        : _dhcpOffset(_endIpController.text, routerIp, mask) ?? 0;
     final validationError = _validateLanConfig(
       ipAddress: ipAddress,
       netmask: netmask,
