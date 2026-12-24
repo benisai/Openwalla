@@ -4177,6 +4177,14 @@ class _NetworkInterfaceEditSheetState
                         const SizedBox(height: 12),
                         TextField(
                           controller: _ipController,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                              RegExp(r'[0-9.]'),
+                            ),
+                          ],
                           enabled: !_isSaving,
                           decoration: const InputDecoration(
                             labelText: 'IP Address',
@@ -4187,6 +4195,14 @@ class _NetworkInterfaceEditSheetState
                         const SizedBox(height: 12),
                         TextField(
                           controller: _netmaskController,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.allow(
+                              RegExp(r'[0-9.]'),
+                            ),
+                          ],
                           enabled: !_isSaving,
                           decoration: const InputDecoration(
                             labelText: 'Subnet Mask',
@@ -4244,6 +4260,14 @@ class _NetworkInterfaceEditSheetState
                           const SizedBox(height: 14),
                           TextField(
                             controller: _startIpController,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'[0-9.]'),
+                              ),
+                            ],
                             enabled: !_isSaving && _dhcpEnabled,
                             decoration: const InputDecoration(
                               labelText: 'Start IP Address',
@@ -4254,6 +4278,14 @@ class _NetworkInterfaceEditSheetState
                           const SizedBox(height: 12),
                           TextField(
                             controller: _endIpController,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'[0-9.]'),
+                              ),
+                            ],
                             enabled: !_isSaving && _dhcpEnabled,
                             decoration: const InputDecoration(
                               labelText: 'End IP Address',
