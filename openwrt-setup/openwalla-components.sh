@@ -204,6 +204,8 @@ files/Openwalla-1hr-run.sh|/usr/bin/Openwalla-1hr-run.sh|0755|
 files/Openwalla-1min-run.sh|/usr/bin/Openwalla-1min-run.sh|0755|
 files/openwalla-adblock-reports.sh|/usr/bin/openwalla-adblock-reports|0755|openwalla-adblock-reports
 files/openwalla-adblock-reports.awk|/usr/libexec/openwalla-adblock-reports.awk|0644|openwalla-adblock-reports
+files/openwalla-adblock-dnsmasq.sh|/usr/libexec/openwalla-adblock-dnsmasq.sh|0644|openwalla-adblock-reports
+files/openwalla-adblock-dnsmasq.awk|/usr/libexec/openwalla-adblock-dnsmasq.awk|0644|openwalla-adblock-reports
 files/openwalla-adblock-reports.init|/etc/init.d/openwalla-adblock-reports|0755|openwalla-adblock-reports
 files/Openwalla-5min-run.sh|/usr/bin/Openwalla-5min-run.sh|0755|
 files/openwalla-devices-ping.sh|/usr/bin/openwalla-devices-ping|0755|

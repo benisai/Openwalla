@@ -209,13 +209,23 @@ void main() {
       'OPENWALLA_ADBLOCK_SERVICE': '${root.path}/bin/adblock',
       'OPENWALLA_DNSMASQ_INIT': '${root.path}/bin/dnsmasq',
       'OPENWALLA_ADBLOCK_PARSER': parser,
+      'OPENWALLA_DNSMASQ_HELPER': File(
+        'openwrt-setup/files/openwalla-adblock-dnsmasq.sh',
+      ).absolute.path,
+      'OPENWALLA_DNSMASQ_PARSER': File(
+        'openwrt-setup/files/openwalla-adblock-dnsmasq.awk',
+      ).absolute.path,
+      'OPENWALLA_DNS_LOG': '${root.path}/dnsmasq.log',
+      'OPENWALLA_ADBLOCK_RULES': '${root.path}/adb_list.overall',
+      'OPENWALLA_BOOT_ID': 'test-boot',
       'OPENWALLA_RUNTIME_DIR': root.path,
       'OPENWALLA_DHCP_LEASES': '${root.path}/leases',
     };
     await File('${root.path}/bin/uci').writeAsString(r'''#!/bin/sh
-[ "$1" != -q ] || shift
+while [ "$1" = -q ] || [ "$1" = -X ]; do shift; done
 action="$1"; shift
 case "$action" in
+ show) [ "$1" != 'dhcp.@dnsmasq[0]' ] || echo 'dhcp.cfg1=dnsmasq';;
  get) cat "$FAKE_CONFIG/$1" 2>/dev/null;;
  set) key="${1%%=*}"; value="${1#*=}"; printf '%s\n' "$value" >"$FAKE_CONFIG/$key";;
  delete) rm -f "$FAKE_CONFIG/$1";;
@@ -230,14 +240,22 @@ esac
     );
     for (final service in ['reports', 'adblock', 'dnsmasq']) {
       await File('${root.path}/bin/$service').writeAsString(
-        '#!/bin/sh\nprintf "%s %s\\n" "$service" "\$*" >>"\$SERVICE_LOG"\n',
+        '#!/bin/sh\nprintf "%s %s\\n" "$service" "\$*" >>"\$SERVICE_LOG"\n'
+        'if [ -f "\$FAKE_CONFIG/fail-$service" ]; then rm "\$FAKE_CONFIG/fail-$service"; exit 1; fi\n',
       );
     }
+    await File('${root.path}/bin/date').writeAsString(
+      Platform.isMacOS
+          ? '#!/bin/sh\nif [ "\$1" = -d ]; then exec /bin/date -j -f "%Y-%m-%d %H:%M:%S" "\$2" +%s; fi\nexec /bin/date "\$@"\n'
+          : '#!/bin/sh\nexec /bin/date "\$@"\n',
+    );
+    await Process.run('chmod', ['+x', '${root.path}/bin/date']);
     for (final file in ['uci', 'flock', 'reports', 'adblock', 'dnsmasq']) {
       await Process.run('chmod', ['+x', '${root.path}/bin/$file']);
     }
     await config('openwalla.adblock_reports.db_path', db);
     await config('adblock.global.adb_enabled', '1');
+    await config('adblock.global.adb_dns', 'dnsmasq');
     await config('adblock.global.adb_report', '1');
     await config('adblock.global.adb_reportdir', '${root.path}/captures');
     await File('${root.path}/leases').writeAsString(
@@ -246,6 +264,255 @@ esac
     expect((await run(['init-db'])).exitCode, 0);
   });
   tearDown(() => root.delete(recursive: true));
+
+  Future<String> dnsLines(List<String> messages) async {
+    final time = await Process.run('/bin/date', ['+%b %e %H:%M:%S']);
+    return messages
+        .map((m) => '${time.stdout.toString().trimRight()} dnsmasq[123]: $m\n')
+        .join();
+  }
+
+  Future<void> dnsBackend() async {
+    await File(
+      '${root.path}/adb_list.overall',
+    ).writeAsString('local=/ads.test/track.test/\nlocal=/safe.ads.test/#\n');
+    final result = await run(['set-backend', 'dnsmasq']);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+  }
+
+  test(
+    'dnsmasq incremental import correlates replies and checks active block rules',
+    () async {
+      await config('openwalla.adblock_reports.enabled', '1');
+      await dnsBackend();
+      final log = File('${root.path}/dnsmasq.log');
+      await log.writeAsString(
+        await dnsLines([
+          '1 192.168.1.20/5000 query[A] github.com from 192.168.1.20',
+          '2 192.168.1.20/5001 query[AAAA] sub.ads.test from 192.168.1.20',
+          '1 192.168.1.20/5000 reply github.com is 1.2.3.4',
+          '2 192.168.1.20/5001 config sub.ads.test is NXDOMAIN',
+          '3 192.168.1.20/5002 query[A] missing.test from 192.168.1.20',
+          '3 192.168.1.20/5002 reply missing.test is NXDOMAIN',
+          '4 192.168.1.20/5003 query[A] safe.ads.test from 192.168.1.20',
+          '4 192.168.1.20/5003 reply safe.ads.test is 2.3.4.5',
+          '5 192.168.1.20/5004 query[A] failed.test from 192.168.1.20',
+          '5 192.168.1.20/5004 reply failed.test is SERVFAIL',
+          '6 192.168.1.20/5005 query[A] cached.test from 192.168.1.20',
+          '6 192.168.1.20/5005 cached cached.test is 4.3.2.1',
+        ]),
+      );
+      await collected();
+      expect(
+        await sql(
+          'SELECT domain,outcome,matched_rule FROM events ORDER BY id;',
+        ),
+        'github.com|allowed|\nsub.ads.test|blocked|ads.test\nsafe.ads.test|allowed|\ncached.test|allowed|',
+      );
+      expect(
+        await sql("SELECT count(*) FROM events WHERE device_name='Pixel';"),
+        '4',
+      );
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '4');
+      await log.writeAsString(
+        await dnsLines([
+          '7 2001:db8::14/5006 query[AAAA] ipv6.test from 2001:db8::14',
+        ]),
+        mode: FileMode.append,
+      );
+      await collected();
+      expect(await sql('SELECT count(*) FROM dnsmasq_pending;'), '1');
+      await log.writeAsString(
+        await dnsLines(['7 2001:db8::14/5006 reply ipv6.test is 2001:db8::1']),
+        mode: FileMode.append,
+      );
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '5');
+      expect(await sql('SELECT count(*) FROM dnsmasq_pending;'), '0');
+      expect(
+        '${(await run(['query', '--backend-info', '1'])).stdout}',
+        contains('B|dnsmasq'),
+      );
+    },
+  );
+
+  test(
+    'dnsmasq partial lines and failed transactions retry without losing cursor',
+    () async {
+      await config('openwalla.adblock_reports.enabled', '1');
+      await dnsBackend();
+      final log = File('${root.path}/dnsmasq.log');
+      final text = await dnsLines([
+        '1 192.168.1.20/5000 query[A] github.com from 192.168.1.20',
+        '1 192.168.1.20/5000 reply github.com is 1.2.3.4',
+      ]);
+      await log.writeAsString(text.substring(0, text.length - 1));
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '0');
+      await log.writeAsString('\n', mode: FileMode.append);
+      await sql(
+        "CREATE TRIGGER reject_import BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'injected failure'); END;",
+      );
+      expect((await run(['collect'])).exitCode, isNot(0));
+      await sql('DROP TRIGGER reject_import;');
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '1');
+      await log.rename('${root.path}/dnsmasq.log.1');
+      await log.writeAsString(
+        await dnsLines([
+          '2 192.168.1.20/5001 query[A] next.test from 192.168.1.20',
+          '2 192.168.1.20/5001 reply next.test is 1.2.3.4',
+        ]),
+      );
+      await collected();
+      expect(await sql('SELECT count(*) FROM events;'), '2');
+    },
+  );
+
+  test(
+    'backend round trip preserves history and restores prior DNS settings',
+    () async {
+      await sql(
+        "INSERT INTO events(timestamp,client_ip,domain,qtype,matched_rule,event_key,outcome) VALUES($now,'192.168.1.20','old.test','A','','pcap:existing','allowed');",
+      );
+      final capture = File('${root.path}/captures/adb_report.pcap0');
+      await capture.writeAsString('native capture retained');
+      await config('openwalla.adblock_reports.enabled', '1');
+      await config('dhcp.cfg1.logqueries', '0');
+      await config('dhcp.cfg1.logfacility', '/tmp/user-dns.log');
+      await dnsBackend();
+      expect(
+        await File(
+          '${root.path}/config/adblock.global.adb_report',
+        ).readAsString(),
+        '0\n',
+      );
+      final result = await run(['set-backend', 'tcpdump']);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(
+        await File(
+          '${root.path}/config/adblock.global.adb_report',
+        ).readAsString(),
+        '1\n',
+      );
+      expect(
+        await File('${root.path}/config/dhcp.cfg1.logqueries').readAsString(),
+        '0\n',
+      );
+      expect(
+        await File('${root.path}/config/dhcp.cfg1.logfacility').readAsString(),
+        '/tmp/user-dns.log\n',
+      );
+      expect(
+        File(
+          '${root.path}/config/openwalla.adblock_reports.dnsmasq_owner',
+        ).existsSync(),
+        false,
+      );
+      expect(await sql('SELECT domain FROM events;'), 'old.test');
+      expect(await capture.readAsString(), 'native capture retained');
+      expect((await run(['set-backend', 'invalid'])).exitCode, isNot(0));
+    },
+  );
+
+  test(
+    'dnsmasq ignores external NXDOMAIN and follows blocked CNAME targets',
+    () async {
+      await config('openwalla.adblock_reports.enabled', '1');
+      await dnsBackend();
+      await File('${root.path}/dnsmasq.log').writeAsString(
+        await dnsLines([
+          '1 192.168.1.20/5000 query[A] original.test from 192.168.1.20',
+          '1 192.168.1.20/5000 validation original.test is SECURE',
+          '1 192.168.1.20/5000 reply original.test is <CNAME>',
+          '1 192.168.1.20/5000 config sub.track.test is NXDOMAIN',
+          '2 192.168.1.20/5001 query[A] safe.ads.test from 192.168.1.20',
+          '2 192.168.1.20/5001 config safe.ads.test is NXDOMAIN',
+          '3 192.168.1.20/5002 query[A] ads.test from 192.168.1.20',
+          '3 192.168.1.20/5002 reply ads.test is NXDOMAIN',
+        ]),
+      );
+      await collected();
+      expect(
+        await sql('SELECT domain,outcome,matched_rule FROM events;'),
+        'original.test|blocked|track.test',
+      );
+      await File('${root.path}/adb_list.overall').delete();
+      expect((await run(['collect'])).exitCode, isNot(0));
+    },
+  );
+
+  test(
+    'dnsmasq setup failure restores owned settings and supports retry',
+    () async {
+      await config('openwalla.adblock_reports.enabled', '1');
+      await config('dhcp.cfg1.logfacility', '/tmp/user.log');
+      await config('fail-dnsmasq', '1');
+      final failed = await run(['set-backend', 'dnsmasq']);
+      expect(failed.exitCode, isNot(0));
+      expect(
+        await File('${root.path}/config/dhcp.cfg1.logfacility').readAsString(),
+        '/tmp/user.log\n',
+      );
+      expect(
+        await File(
+          '${root.path}/config/adblock.global.adb_report',
+        ).readAsString(),
+        '1\n',
+      );
+      expect(
+        File(
+          '${root.path}/config/openwalla.adblock_reports.dnsmasq_owner',
+        ).existsSync(),
+        false,
+      );
+      await dnsBackend();
+      expect((await run(['configure', '0'])).exitCode, 0);
+      expect(
+        await File('${root.path}/config/dhcp.cfg1.logfacility').readAsString(),
+        '/tmp/user.log\n',
+      );
+      expect(
+        await File(
+          '${root.path}/config/adblock.global.adb_report',
+        ).readAsString(),
+        '1\n',
+      );
+    },
+  );
+
+  test('dnsmasq rotation and pruning do not reinsert consumed queries', () async {
+    await config('openwalla.adblock_reports.enabled', '1');
+    await config('openwalla.adblock_reports.retention_rows', '1');
+    await File(
+      '${root.path}/bin/killall',
+    ).writeAsString('#!/bin/sh\necho "killall \$*" >>"\$SERVICE_LOG"\n');
+    await Process.run('chmod', ['+x', '${root.path}/bin/killall']);
+    await dnsBackend();
+    final log = File('${root.path}/dnsmasq.log');
+    await log.writeAsString(
+      '${List.filled(11000, List.filled(100, 'x').join()).join('\n')}\n${await dnsLines(['1 192.168.1.20/5000 query[A] first.test from 192.168.1.20', '1 192.168.1.20/5000 reply first.test is 1.2.3.4'])}',
+    );
+    await collected();
+    expect(File('${root.path}/dnsmasq.log.1').existsSync(), true);
+    expect(await log.length(), 0);
+    expect(
+      await File('${root.path}/services').readAsString(),
+      isNot(contains('killall -USR2 dnsmasq')),
+    );
+    await log.writeAsString(
+      await dnsLines([
+        '2 192.168.1.20/5001 query[A] second.test from 192.168.1.20',
+        '2 192.168.1.20/5001 reply second.test is 1.2.3.4',
+      ]),
+    );
+    await collected();
+    expect(await sql('SELECT domain FROM events;'), 'second.test');
+    final id = await sql('SELECT id FROM events;');
+    await collected();
+    expect(await sql('SELECT id FROM events;'), id);
+  });
 
   test(
     'imports real UDP/TCP/IPv6 allowed and blocked traffic, skipping failures',

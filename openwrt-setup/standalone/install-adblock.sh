@@ -16,6 +16,8 @@ require_file "$FILES_DIR/Openwalla-5min-run.sh"
 require_file "$FILES_DIR/Openwalla-1min-run.sh"
 require_file "$FILES_DIR/openwalla-adblock-reports.sh"
 require_file "$FILES_DIR/openwalla-adblock-reports.awk"
+require_file "$FILES_DIR/openwalla-adblock-dnsmasq.sh"
+require_file "$FILES_DIR/openwalla-adblock-dnsmasq.awk"
 require_file "$FILES_DIR/openwalla-adblock-reports.init"
 
 update_package_feeds
@@ -34,6 +36,7 @@ set_uci_default openwalla.adblock_reports.db_path /tmp/openwalla/openwalla-adblo
 set_uci_default openwalla.adblock_reports.retention_hours 24
 set_uci_default openwalla.adblock_reports.retention_rows 10000
 set_uci_default openwalla.adblock_reports.interval_seconds 60
+set_uci_default openwalla.adblock_reports.backend tcpdump
 set_uci_default openwalla.adblock_reports.max_snapshot_mb 16
 install_rpcd_acl
 if [ -x /etc/init.d/openwalla-adblock-reports ]; then
@@ -41,6 +44,8 @@ if [ -x /etc/init.d/openwalla-adblock-reports ]; then
 fi
 install_file "$FILES_DIR/openwalla-adblock-reports.sh" /usr/bin/openwalla-adblock-reports 0755
 install_file "$FILES_DIR/openwalla-adblock-reports.awk" /usr/libexec/openwalla-adblock-reports.awk 0644
+install_file "$FILES_DIR/openwalla-adblock-dnsmasq.sh" /usr/libexec/openwalla-adblock-dnsmasq.sh 0644
+install_file "$FILES_DIR/openwalla-adblock-dnsmasq.awk" /usr/libexec/openwalla-adblock-dnsmasq.awk 0644
 install_file "$FILES_DIR/openwalla-adblock-reports.init" /etc/init.d/openwalla-adblock-reports 0755
 install_file "$FILES_DIR/Openwalla-5min-run.sh" /usr/bin/Openwalla-5min-run.sh 0755
 install_file "$FILES_DIR/Openwalla-1min-run.sh" /usr/bin/Openwalla-1min-run.sh 0755
@@ -51,7 +56,7 @@ uci -q get adblock.global >/dev/null 2>&1 || uci set adblock.global="adblock"
 set_uci openwalla.features.adblock "1"
 set_uci adblock.global.adb_enabled "1"
 set_uci adblock.global.adb_trigger "wan"
-if [ "$report_enabled" = 1 ]; then set_uci adblock.global.adb_report "1"; fi
+if [ "$report_enabled" = 1 ] && [ "$(uci -q get openwalla.adblock_reports.backend)" = tcpdump ]; then set_uci adblock.global.adb_report "1"; fi
 uci commit openwalla
 uci commit adblock
 

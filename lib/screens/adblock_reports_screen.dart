@@ -23,6 +23,7 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen>
   AdblockReport? _report;
   String? _error;
   bool _loading = true;
+  bool _switchingBackend = false;
   int _generation = 0;
   Timer? _refreshTimer;
   Timer? _searchTimer;
@@ -79,7 +80,7 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen>
   }
 
   Future<void> _load({bool more = false}) async {
-    if (!mounted || !isPollingVisible) return;
+    if (!mounted || !isPollingVisible || _switchingBackend) return;
     final generation = ++_generation;
     final before = more ? _report?.nextId : null;
     setState(() {
@@ -111,6 +112,51 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen>
     }
   }
 
+  Future<void> _switchBackend(AdblockReportBackend backend) async {
+    if (_switchingBackend || backend == _report?.backend) return;
+    if (backend == AdblockReportBackend.dnsmasq) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Use dnsmasq reporting?'),
+          content: const Text(
+            'This experimental backend records queries handled by dnsmasq. Native LuCI DNS capture will pause. Existing SQLite history is kept, and switching back to tcpdump restores native capture.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Switch'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    _generation++;
+    setState(() {
+      _switchingBackend = true;
+      _loading = false;
+      _error = null;
+    });
+    try {
+      await ref.read(appStateProvider).setAdblockReportBackend(backend.name);
+      if (!mounted) return;
+      setState(() => _switchingBackend = false);
+      await _load();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _switchingBackend = false;
+        _error =
+            'Could not switch reporting backend. Check the router connection and update AdBlock in Router Setup.';
+      });
+    }
+  }
+
   @override
   void dispose() {
     _generation++;
@@ -130,9 +176,30 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen>
         title: 'AdBlock Reports',
         showBack: true,
         actions: [
+          PopupMenuButton<AdblockReportBackend>(
+            tooltip: 'Reporting backend',
+            enabled:
+                !_loading &&
+                !_switchingBackend &&
+                _report?.supportsBackendSelection == true,
+            icon: const Icon(Icons.tune_rounded),
+            onSelected: _switchBackend,
+            itemBuilder: (_) => [
+              for (final backend in AdblockReportBackend.values)
+                CheckedPopupMenuItem(
+                  value: backend,
+                  checked: _report?.backend == backend,
+                  child: Text(
+                    backend == AdblockReportBackend.tcpdump
+                        ? 'tcpdump (native)'
+                        : 'dnsmasq (experimental)',
+                  ),
+                ),
+            ],
+          ),
           IconButton(
             tooltip: 'Refresh reports',
-            onPressed: _loading ? null : _load,
+            onPressed: _loading || _switchingBackend ? null : _load,
             icon: const Icon(Icons.refresh_rounded),
           ),
         ],
@@ -167,7 +234,7 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen>
             ),
             SizedBox(
               height: 2,
-              child: _loading
+              child: _loading || _switchingBackend
                   ? const LinearProgressIndicator(minHeight: 2)
                   : null,
             ),
@@ -190,6 +257,11 @@ class _AdblockReportsScreenState extends ConsumerState<AdblockReportsScreen>
                       '${_rows.length} of ${report.matching} matches',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    if (report.supportsBackendSelection)
+                      Text(
+                        'Backend: ${report.backend.name}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     if (report.heartbeat == null ||
                         DateTime.now().difference(report.heartbeat!) >
                             report.collectionInterval * 2 +

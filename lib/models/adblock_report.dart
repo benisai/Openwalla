@@ -1,3 +1,5 @@
+enum AdblockReportBackend { tcpdump, dnsmasq }
+
 class AdblockDnsRequest {
   final int id;
   final DateTime timestamp;
@@ -47,6 +49,8 @@ class AdblockReport {
   final int blocked;
   final List<AdblockDnsHour> hours;
   final Duration collectionInterval;
+  final AdblockReportBackend backend;
+  final bool supportsBackendSelection;
   int? get nextId => requests.isEmpty ? null : requests.last.id;
 
   AdblockReport._(
@@ -59,6 +63,8 @@ class AdblockReport {
     this.blocked,
     this.hours,
     this.collectionInterval,
+    this.backend,
+    this.supportsBackendSelection,
   );
 
   factory AdblockReport.parse(String source, {int limit = 200}) {
@@ -73,8 +79,18 @@ class AdblockReport {
     final rows = <AdblockDnsRequest>[];
     final hours = <AdblockDnsHour>[];
     var interval = 60;
+    var backend = AdblockReportBackend.tcpdump;
+    var supportsBackendSelection = false;
     for (final line in lines.skip(1)) {
       final fields = line.split('|');
+      if (fields[0] == 'B' && fields.length == 2) {
+        backend = AdblockReportBackend.values.firstWhere(
+          (value) => value.name == fields[1],
+          orElse: () => throw const FormatException('Invalid report backend'),
+        );
+        supportsBackendSelection = true;
+        continue;
+      }
       if (fields[0] == 'P' && fields.length == 2) {
         interval = int.parse(fields[1]);
         if (interval < 10 || interval > 3600) {
@@ -107,6 +123,8 @@ class AdblockReport {
       summary.length == 8 ? int.parse(summary[7]) : total,
       hours,
       Duration(seconds: interval),
+      backend,
+      supportsBackendSelection,
     );
   }
 }

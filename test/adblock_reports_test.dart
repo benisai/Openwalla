@@ -19,6 +19,15 @@ class _State extends ChangeNotifier implements AppState {
   bool empty = false;
   bool paginate = false;
   bool mixed = false;
+  bool selectable = false;
+  String backend = 'tcpdump';
+  final switches = <String>[];
+  @override
+  Future<void> setAdblockReportBackend(String next) async {
+    switches.add(next);
+    backend = next;
+  }
+
   int reads = 0;
   final cursors = <int?>[];
   Completer<AdblockReport?>? gate;
@@ -30,6 +39,7 @@ class _State extends ChangeNotifier implements AppState {
   }) async {
     reads++;
     cursors.add(beforeId);
+    if (selectable) return AdblockReport.parse('${sample()}\nB|$backend');
     if (fail) throw StateError('Disconnected');
     if (gate != null) return gate!.future;
     if (empty) return AdblockReport.parse('S|0|0|0|0|0');
@@ -56,6 +66,16 @@ class _State extends ChangeNotifier implements AppState {
 }
 
 void main() {
+  test('backend metadata is optional and rejects unknown backend values', () {
+    expect(AdblockReport.parse(sample()).supportsBackendSelection, false);
+    final report = AdblockReport.parse('${sample()}\nB|dnsmasq');
+    expect(report.supportsBackendSelection, true);
+    expect(report.backend, AdblockReportBackend.dnsmasq);
+    expect(
+      () => AdblockReport.parse('${sample()}\nB|invalid'),
+      throwsFormatException,
+    );
+  });
   test('parses database identities and paginated results', () {
     final report = AdblockReport.parse(sample(), limit: 1);
     expect(report.total, 20);
@@ -135,6 +155,67 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('backend menu confirms dnsmasq and switches back to native', (
+    tester,
+  ) async {
+    final state = _State()..selectable = true;
+    await mount(tester, state);
+    await tester.tap(find.byTooltip('Reporting backend'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(
+        CheckedPopupMenuItem<AdblockReportBackend>,
+        'dnsmasq (experimental)',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Use dnsmasq reporting?'), findsOneWidget);
+    expect(state.switches, isEmpty);
+    await tester.tap(find.text('Switch'));
+    await tester.pumpAndSettle();
+    expect(state.switches, ['dnsmasq']);
+    expect(find.text('Backend: dnsmasq'), findsOneWidget);
+    await tester.tap(find.byTooltip('Reporting backend'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(
+        CheckedPopupMenuItem<AdblockReportBackend>,
+        'tcpdump (native)',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(state.switches, ['dnsmasq', 'tcpdump']);
+    expect(find.text('Backend: tcpdump'), findsOneWidget);
+  });
+
+  for (final width in [320.0, 800.0]) {
+    testWidgets('backend confirmation fits width $width with large text', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final state = _State()..selectable = true;
+      await mount(tester, state);
+      await tester.tap(find.byTooltip('Reporting backend'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(
+          CheckedPopupMenuItem<AdblockReportBackend>,
+          'dnsmasq (experimental)',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(state.switches, isEmpty);
+    });
   }
 
   testWidgets('renders device identity and debounces server-side search', (

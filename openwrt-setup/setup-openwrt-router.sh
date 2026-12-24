@@ -654,6 +654,7 @@ uninstall_feature() {
 			/usr/bin/openwalla-adblock-reports configure 0 || return 1
 		fi
 		stop_disable_service openwalla-adblock-reports
+		rm -f /usr/libexec/openwalla-adblock-dnsmasq.sh /usr/libexec/openwalla-adblock-dnsmasq.awk
 		rm -f /usr/bin/openwalla-adblock-reports /usr/libexec/openwalla-adblock-reports.awk /etc/init.d/openwalla-adblock-reports
 		stop_disable_service adblock
 		uci -q delete openwalla.features.adblock >/dev/null 2>&1 || true

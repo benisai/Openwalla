@@ -9122,7 +9122,7 @@ done | sort -nr | head -n ''' +
     if (limit < 1 || limit > 500 || (beforeId != null && beforeId <= 0)) {
       throw ArgumentError('Invalid report page bounds');
     }
-    final result = await _apiService!.call(
+    Future<dynamic> read({required bool backendInfo}) => _apiService!.call(
       router.ipAddress,
       sysauth,
       router.useHttps,
@@ -9137,9 +9137,18 @@ done | sort -nr | head -n ''' +
           if (beforeId != null) ...['--before', '$beforeId'],
           '--limit',
           '${limit + 1}',
+          if (backendInfo) ...['--backend-info', '1'],
         ],
       },
     );
+    var result = await read(backendInfo: true);
+    final data = _extractRpcData(result);
+    if (!_rpcCallSucceeded(result) &&
+        data is Map &&
+        '${data['stderr']}'.contains('Unknown query argument')) {
+      // Older router helpers still serve history, without the backend selector.
+      result = await read(backendInfo: false);
+    }
     if (!_rpcCallSucceeded(result)) {
       throw StateError(
         'Could not read reports. Update AdBlock in Router Setup and check the connection.',
@@ -9150,6 +9159,42 @@ done | sort -nr | head -n ''' +
 
   Future<void> setAdblockReportsEnabled(OpenwrtAdblockSettings settings) =>
       saveAdblockSettings(settings);
+
+  Future<void> setAdblockReportBackend(String backend) async {
+    if (!AdblockReportBackend.values.any((value) => value.name == backend)) {
+      throw ArgumentError.value(
+        backend,
+        'backend',
+        'Unsupported report backend',
+      );
+    }
+    final router = selectedRouter;
+    final token = _authService?.sysauth;
+    if (offlineViewing ||
+        router == null ||
+        token == null ||
+        _apiService == null) {
+      throw StateError('Connect to the router to change the report backend.');
+    }
+    final result = await _apiService!.call(
+      router.ipAddress,
+      token,
+      router.useHttps,
+      object: 'file',
+      method: 'exec',
+      params: {
+        'command': '/usr/bin/openwalla-adblock-reports',
+        'params': ['set-backend', backend],
+      },
+      receiveTimeout: const Duration(seconds: 120),
+    );
+    if (!_rpcCallSucceeded(result)) {
+      throw StateError(
+        'Could not switch reporting backend. Check router logs and update AdBlock in Router Setup.',
+      );
+    }
+    notifyListeners();
+  }
 
   AdblockExclusionsService _adblockExclusionsService() {
     final router = selectedRouter;

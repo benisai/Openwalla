@@ -31,6 +31,7 @@ class _Api implements IApiService {
   bool rejectSet = false;
   bool failService = false;
   bool failFeed = false;
+  bool oldHelper = false;
   final calls = <String>[];
   final writes = <Map<String, String>>[];
   final commands = <String>[];
@@ -52,7 +53,15 @@ class _Api implements IApiService {
       if (params?['command'] == '/usr/bin/openwalla-adblock-reports') {
         final args = params?['params'] as List;
         helperArgs.add(args);
-        if (args.first == 'query') return readResult;
+        if (args.first == 'query') {
+          if (oldHelper && args.contains('--backend-info')) {
+            return [
+              0,
+              {'code': 1, 'stderr': 'Unknown query argument'},
+            ];
+          }
+          return readResult;
+        }
         return [
           0,
           {'code': ready ? 0 : 1},
@@ -148,6 +157,24 @@ void main() {
   tearDown(() => state.dispose());
 
   test(
+    'backend selection uses validated helper argv and surfaces rejection',
+    () async {
+      await state.setAdblockReportBackend('dnsmasq');
+      expect(api.helperArgs.single, ['set-backend', 'dnsmasq']);
+      await expectLater(
+        state.setAdblockReportBackend('bad; reboot'),
+        throwsArgumentError,
+      );
+      expect(api.helperArgs, hasLength(1));
+      api.ready = false;
+      await expectLater(
+        state.setAdblockReportBackend('tcpdump'),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
     'queries SQLite with argv search and cursor, never report generation',
     () async {
       expect(
@@ -165,11 +192,21 @@ void main() {
         '12',
         '--limit',
         '201',
+        '--backend-info',
+        '1',
       ]);
       expect(api.calls, ['file.exec']);
       expect(api.commands, isEmpty);
     },
   );
+  test('older helpers still serve reports without backend metadata', () async {
+    api.oldHelper = true;
+    final report = await state.fetchAdblockReport();
+    expect(report!.total, 5);
+    expect(report.supportsBackendSelection, false);
+    expect(api.helperArgs, hasLength(2));
+    expect(api.helperArgs.last, isNot(contains('--backend-info')));
+  });
   test('missing helper, denied or corrupt result is an error', () async {
     for (final result in [
       [4],
