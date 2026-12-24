@@ -4,6 +4,7 @@ import 'package:openwalla/main.dart';
 import 'package:flutter/services.dart';
 import 'package:openwalla/models/interface.dart';
 import 'package:openwalla/models/wifi_scan_result.dart';
+import 'package:openwalla/models/repeater_connection_status.dart';
 import 'package:openwalla/state/app_state.dart';
 import 'dart:math';
 import 'package:openwalla/widgets/luci_app_bar.dart';
@@ -971,7 +972,11 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
                       _buildInfoSheetRow(
                         context,
                         'Status',
-                        iface['isEnabled'] == true ? 'Active' : 'Inactive',
+                        iface['isSta'] == true
+                            ? _repeaterStatus(iface)
+                            : iface['isEnabled'] == true
+                            ? 'Active'
+                            : 'Inactive',
                       ),
                       _buildInfoSheetRow(
                         context,
@@ -1489,6 +1494,15 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
                 mode.contains('CLIENT') ||
                 _uciString(ifaceConfig['ssid']).toUpperCase() == 'STA' ||
                 _uciString(iwinfo['ssid']).toUpperCase() == 'STA';
+            final associated =
+                isSta &&
+                repeaterIsAssociated(
+                  enabled: isEnabled,
+                  ssid: _uciString(ifaceConfig['ssid']),
+                  bssid: _uciString(ifaceConfig['bssid']),
+                  radio: radioData,
+                  runtime: iface,
+                );
             interfacesList.add({
               'section': uciName ?? '',
               'name': _uciString(ifaceConfig['ssid']).isNotEmpty
@@ -1497,12 +1511,13 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
               'subtitle':
                   '$band • Ch. ${iwinfo['channel']?.toString() ?? _uciString(uciRadios[radioName]?['channel'], 'N/A')}',
               'isEnabled': isEnabled,
+              'isAssociated': associated,
               'radioEnabled': isRadioEnabled,
               'clientCount': radioClients.length,
               'band': band,
               'deviceName': deviceName,
               'radioName': radioName,
-              'ssid': ssid,
+              'ssid': isSta ? _uciString(ifaceConfig['ssid']) : ssid,
               'password': password,
               'encryption': encryption,
               'hidden': hidden,
@@ -1633,9 +1648,13 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
     final mainActive = activeInterfaces
         .where((iface) => iface['isSta'] != true)
         .toList();
-    final staActive = activeInterfaces
-        .where((iface) => iface['isSta'] == true)
-        .toList();
+    final staActive =
+        activeInterfaces.where((iface) => iface['isSta'] == true).toList()
+          ..sort(
+            (a, b) => (b['isAssociated'] == true ? 1 : 0).compareTo(
+              a['isAssociated'] == true ? 1 : 0,
+            ),
+          );
     final visibleDisabled = disabledInterfaces
         .where(
           (iface) =>
@@ -1661,8 +1680,12 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
           Expanded(
             child: PageView(
               controller: _wirelessPageController,
-              onPageChanged: (index) =>
-                  setState(() => _wirelessPanelIndex = index),
+              onPageChanged: (index) {
+                setState(() => _wirelessPanelIndex = index);
+                if (index == 1 && !ref.read(appStateProvider).offlineViewing) {
+                  _refreshWirelessData();
+                }
+              },
               children: [
                 LuciPullToRefresh(
                   onRefresh: _refreshNetworkData,
@@ -1837,6 +1860,14 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
     );
   }
 
+  String _repeaterStatus(Map<String, dynamic> iface) {
+    final state = ref.read(appStateProvider);
+    if (state.offlineViewing || state.showingSavedData) return 'Saved';
+    if (iface['isEnabled'] != true) return 'Disabled';
+    if (_isRefreshingWireless) return 'Checking';
+    return iface['isAssociated'] == true ? 'Connected' : 'Inactive';
+  }
+
   Widget _buildWirelessCard(BuildContext context, Map<String, dynamic> iface) {
     final deviceName = iface['deviceName'] ?? '';
     final radioName = iface['radioName'] ?? '';
@@ -1865,16 +1896,25 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
     final shouldExpand = isTargetInterface || _expandedInterface == keyStr;
     final isSta = iface['isSta'] == true;
     final clientCount = iface['clientCount'] as int? ?? 0;
+    final repeaterStatus = isSta ? _repeaterStatus(iface) : '';
+    final associated = repeaterStatus == 'Connected';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
       child: _UnifiedNetworkCard(
         key: key,
         name: displayName,
         subtitle: iface['subtitle'],
-        isUp: iface['isEnabled'],
+        isUp: isSta ? associated : iface['isEnabled'],
         icon: Icons.wifi,
         headerTrailing: isSta
-            ? null
+            ? Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: LuciStatusIndicators.statusChip(
+                  context,
+                  repeaterStatus,
+                  associated,
+                ),
+              )
             : Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 decoration: BoxDecoration(
@@ -1956,6 +1996,7 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
     final isSta = iface['isSta'] == true;
     final radioName = iface['radioName']?.toString() ?? '';
     final isInterfaceEnabled = iface['isEnabled'] == true;
+    final associated = iface['isAssociated'] == true;
     final isUpdating = isSta
         ? _updatingWirelessInterfaces.contains(section)
         : _updatingWirelessRadios.contains(radioName);
@@ -1982,7 +2023,9 @@ class _InterfacesScreenState extends ConsumerState<InterfacesScreen> {
       label: isUpdating
           ? 'Wait'
           : isSta
-          ? (isInterfaceEnabled ? 'Disconnect' : 'Connect')
+          ? (isInterfaceEnabled
+                ? (associated ? 'Disconnect' : 'Disable')
+                : 'Connect')
           : (isInterfaceEnabled ? 'Enabled' : 'Disabled'),
       icon: isUpdating
           ? Icons.hourglass_top_rounded

@@ -9,6 +9,12 @@ import 'package:openwalla/state/app_state.dart';
 
 class _WifiState extends ChangeNotifier implements AppState {
   int refreshes = 0;
+  bool offline = false;
+  bool saved = false;
+  @override
+  bool get offlineViewing => offline;
+  @override
+  bool get showingSavedData => saved;
   final data = <String, dynamic>{
     'wireless': <String, dynamic>{},
     'uciWirelessConfig': {
@@ -85,6 +91,77 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
   });
+  for (final width in [390.0, 800.0]) {
+    testWidgets('saved repeater follows live association at width $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final state = _WifiState();
+      final values = state.data['uciWirelessConfig']['values'] as Map;
+      values['upstream'] = {
+        '.type': 'wifi-iface',
+        'device': 'radio0',
+        'mode': 'sta',
+        'ssid': 'Home',
+        'encryption': 'psk2',
+        'key': 'keep-password',
+      };
+      state.loadRuntime();
+        final interfaces = List<dynamic>.from(
+          state.data['wireless']['radio0']['interfaces'] as List,
+        );
+        state.data['wireless']['radio0']['interfaces'] = interfaces;
+      final station = <String, dynamic>{
+        'section': 'upstream',
+        'ifname': 'phy0-sta0',
+        'config': {'mode': 'sta', 'ssid': 'Home', 'device': 'radio0'},
+        'iwinfo': <String, dynamic>{
+          'mode': 'Client',
+          'ssid': 'Home',
+          'bssid': '00:00:00:00:00:00',
+        },
+      };
+      interfaces.add(station);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appStateProvider.overrideWith((ref) => state)],
+          child: const MaterialApp(home: InterfacesScreen(wirelessOnly: true)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Repeater'));
+      await tester.pumpAndSettle();
+      expect(state.refreshes, 1);
+      expect(find.text('Inactive'), findsOneWidget);
+      expect(find.text('Connected'), findsNothing);
+      station['iwinfo']['bssid'] = '02:11:22:33:44:55';
+      state.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Connected'), findsOneWidget);
+      station['iwinfo']['ssid'] = 'Hotel';
+      state.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Inactive'), findsOneWidget);
+      expect(find.text('Home'), findsOneWidget);
+      expect(find.text('Hotel'), findsNothing);
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
+      expect(find.text('Disable'), findsOneWidget);
+      expect(find.text('Disconnect'), findsNothing);
+      expect(values['upstream']['key'], 'keep-password');
+      station['iwinfo']['ssid'] = 'Home';
+      state.offline = true;
+      state.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(find.text('Saved'), findsOneWidget);
+      expect(find.text('Connected'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
   testWidgets(
     'disabled Wi-Fi expansion does not overwrite tab scroll state after a password update',
     (tester) async {
