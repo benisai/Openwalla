@@ -7,6 +7,7 @@ class Router {
   final String? lastKnownHostname;
   final String? fingerprint;
   final int identityVersion;
+  final String? operatingMode;
 
   Router({
     required this.id,
@@ -17,6 +18,7 @@ class Router {
     this.lastKnownHostname,
     this.fingerprint,
     this.identityVersion = 2,
+    this.operatingMode,
   });
 
   factory Router.fromJson(Map<String, dynamic> json) {
@@ -30,6 +32,7 @@ class Router {
       fingerprint: json['fingerprint']?.toString(),
       identityVersion:
           int.tryParse(json['identityVersion']?.toString() ?? '') ?? 0,
+      operatingMode: json['operatingMode']?.toString(),
     );
   }
 
@@ -42,6 +45,7 @@ class Router {
     if (lastKnownHostname != null) 'lastKnownHostname': lastKnownHostname,
     if (fingerprint != null) 'fingerprint': fingerprint,
     'identityVersion': identityVersion,
+    if (operatingMode != null) 'operatingMode': operatingMode,
   };
 
   Router copyWith({
@@ -53,6 +57,7 @@ class Router {
     String? lastKnownHostname,
     String? fingerprint,
     int? identityVersion,
+    String? operatingMode,
   }) {
     return Router(
       id: id ?? this.id,
@@ -63,6 +68,7 @@ class Router {
       lastKnownHostname: lastKnownHostname ?? this.lastKnownHostname,
       fingerprint: fingerprint ?? this.fingerprint,
       identityVersion: identityVersion ?? this.identityVersion,
+      operatingMode: operatingMode ?? this.operatingMode,
     );
   }
 }

@@ -552,6 +552,7 @@ clear_openwalla_section() {
 }
 
 uninstall_feature() {
+	[ ! -d /etc/openwalla/router-mode/pending ] || { log 'Confirm or revert Router Mode before uninstalling features.'; return 1; }
 	feature="$1"
 	log "Uninstalling feature: $feature"
 	case "$feature" in

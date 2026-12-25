@@ -1393,6 +1393,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen>
           return safeA.compareTo(safeB);
         });
 
+    if (ref.read(appStateProvider).selectedRouter?.operatingMode == 'ap') {
+      shortcuts.removeWhere(
+        (shortcut) => const {
+          'smart_queue',
+          'vpn',
+          'parental',
+          'multi_wan',
+          'quarantine',
+          'geo_blocking',
+        }.contains(shortcut.id),
+      );
+    }
+
     return _buildOpenwallaCard(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
       child: _buildPagedShortcutPanel(

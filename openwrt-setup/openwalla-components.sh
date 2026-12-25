@@ -5,6 +5,8 @@
 
 set -u
 
+[ ! -d /etc/openwalla/router-mode/pending ] || { echo 'ERROR|Confirm or revert the pending Router Mode change before updating helpers'; exit 1; }
+
 RAW_BASE="${OPENWALLA_RAW_BASE:-https://raw.githubusercontent.com/benisai/Openwalla/main/openwrt-setup}"
 VERSION_URL="${OPENWALLA_VERSION_URL:-${RAW_BASE%/openwrt-setup}/pub_script_version.yaml}"
 ACTION="${1:-status}"
@@ -218,6 +220,8 @@ files/openwalla-parental.sh|/usr/bin/openwalla-parental|0755|
 files/openwalla-device-quarantine.hotplug|/etc/hotplug.d/dhcp/95-openwalla-quarantine|0755|
 files/openwalla-device-quarantine.hotplug|/etc/hotplug.d/neigh/95-openwalla-quarantine|0755|
 files/openwalla-state-sync.sh|/usr/bin/openwalla-state-sync|0755|openwalla-state-sync
+files/openwalla-router-mode.sh|/usr/bin/openwalla-router-mode|0755|openwalla-router-mode
+files/openwalla-router-mode.init|/etc/init.d/openwalla-router-mode|0755|openwalla-router-mode
 files/openwalla-state-sync.init|/etc/init.d/openwalla-state-sync|0755|openwalla-state-sync
 files/openwalla-connection-flow-collector.sh|/usr/bin/openwalla-connection-flow-collector|0755|openwalla-connection-flows-collector
 files/openwalla-connection-flows-collector.init|/etc/init.d/openwalla-connection-flows-collector|0755|openwalla-connection-flows-collector

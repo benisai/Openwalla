@@ -83,6 +83,7 @@
 				"/usr/bin/openwalla-speedtest-monitor": ["exec"],
 				"/usr/bin/openwalla-notifications-db": ["exec"],
 				"/usr/bin/openwalla-state-sync": ["exec"],
+				"/usr/bin/openwalla-router-mode": ["exec"],
 				"/usr/bin/openwalla-scheduler": ["exec"],
 				"/usr/bin/openwalla-parental": ["exec"],
 				"/usr/bin/openwalla-device-traffic-summary": ["exec"],

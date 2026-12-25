@@ -14,6 +14,8 @@ import 'package:openwalla/services/router_install_service.dart';
 import 'package:openwalla/services/repeater_reconnect_service.dart';
 import 'package:openwalla/services/repeater_removal_service.dart';
 import 'package:openwalla/services/router_system_settings_service.dart';
+import 'package:openwalla/services/router_mode_service.dart';
+import 'package:openwalla/models/router_mode.dart';
 import 'package:openwalla/services/adblock_exclusions_service.dart';
 import 'package:openwalla/services/vlan_discovery_service.dart';
 import 'package:openwalla/services/throughput_service.dart';
@@ -4887,6 +4889,48 @@ ${external ? '/etc/init.d/openwalla-netify-collector stop >/dev/null 2>&1 || tru
   Future<void> updateRouter(model.Router router) async {
     await _routerService?.updateRouter(router);
     notifyListeners();
+  }
+
+  RouterModeService createRouterModeService() {
+    RouterAccessGuard.requireLiveConnection();
+    final router = selectedRouter;
+    final token = _authService?.sysauth;
+    if (router == null ||
+        token == null ||
+        _apiService == null ||
+        offlineViewing) {
+      throw StateError('Connect to the router to change Router Mode.');
+    }
+    return RouterModeService(api: _apiService!, router: router, token: token);
+  }
+
+  Future<void> finishRouterModeChange(
+    RouterModeService service,
+    String address,
+    RouterOperatingMode mode,
+  ) async {
+    RouterAccessGuard.requireLiveConnection();
+    if (selectedRouter?.id != service.router.id ||
+        selectedRouter?.fingerprint != service.router.fingerprint) {
+      throw StateError('The selected router changed during this operation.');
+    }
+    final updated = selectedRouter!.copyWith(
+      ipAddress: address,
+      operatingMode: mode.value,
+    );
+    await _routerService!.updateRouter(updated);
+    invalidateDevicesPageData();
+    clearStatisticsPreload();
+    final authenticated = await _authService!.tryAutoLogin(
+      address,
+      updated.username,
+      updated.password,
+      updated.useHttps,
+    );
+    notifyListeners();
+    if (!authenticated || _authService!.sysauth == null) {
+      throw StateError('Reconnect to the router at $address to resume.');
+    }
   }
 
   Future<String?> _discoverRouterFingerprint({

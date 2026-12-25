@@ -16,6 +16,7 @@ void main() {
       final file = write['file'] as Map<String, dynamic>;
 
       expect(file['/bin/sh'], contains('exec'));
+      expect(file['/usr/bin/openwalla-router-mode'], contains('exec'));
       expect(openwalla['read'], isA<Map<String, dynamic>>());
       final read = openwalla['read'] as Map<String, dynamic>;
       expect(read['uci'], contains('system'));
